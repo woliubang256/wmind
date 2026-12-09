@@ -367,11 +367,17 @@ export function imageDisplaySize(image: TopicImage): ImageSize {
  * 「图片宽」的较大者，高度是两段相加。这样文本换行与图片尺寸互不干扰，
  * 也不会出现「图片把文字挤到只剩一个字宽」的排版。
  */
+export interface MeasureTopicOptions {
+  /** 编辑态下即使纯图片节点标题暂时为空，也保留标题行用于原地输入。 */
+  forceTitleRow?: boolean;
+}
+
 export function measureTopic(
   topic: Topic,
   style: ComputedStyle,
   impl: MeasureBackend = defaultBackend(),
   linkedTopicTitle?: string,
+  _options?: MeasureTopicOptions,
 ): TopicSize {
   const { paddingX, paddingY, minContentWidth, maxContentWidth, imageGap } = NODE_METRICS;
   const font = fontOf(style);

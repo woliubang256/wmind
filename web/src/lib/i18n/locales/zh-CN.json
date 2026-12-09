@@ -154,6 +154,7 @@
     "toolbar.actions": "操作",
     "back": "返回",
     "titlePlaceholder": "未命名导图",
+    "editTopicTitle": "编辑主题文字",
     "undo": "撤销",
     "redo": "重做",
     "addChild": "新建子主题",

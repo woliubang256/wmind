@@ -59,13 +59,13 @@ export const EDITOR_PLUGINS = [panZoomPlugin, collapsePlugin, selectionPlugin, e
 
 思维导图的默认曲线由[分散端点与圆角分叉](2026-10-23-wmind-mindmap-branch-routing.md)部分取代：主分支使用布局给出的 `curveControls`，子主题复用圆角括号路径；其他结构保留原路径规则。
 
-### 编辑用绝对定位的 `<textarea>` 覆盖层，不用 `foreignObject`
+### 编辑用绝对定位的透明 `<textarea>` 原地输入，不用 `foreignObject`
 
 `foreignObject` 在 Safari 里对 `textarea` 的滚动、IME 候选框定位都有问题，中文输入法尤其明显（候选框会飘到屏幕左上角）。
 
-做法：`<textarea>` 作为 `position: absolute` 的兄弟节点放在容器里，位置由 `toWorld()` 把节点的世界坐标换算成屏幕坐标后 `left/top/width/height`。字号乘 `viewport.zoom`，这样输入时看到的字和节点上的字一样大。
+做法：`<textarea>` 作为 `position: absolute` 的兄弟节点叠在 `topicContentGeometry` 给出的 `textRect` 上，但保持**完全透明无边框**（`bg-transparent border-0`）并显式设置 `rows={1}`（防止 `width/height: auto` 回落到浏览器默认 `cols=20, rows=2` 把空节点撑成大白框）；编辑态隐藏底层 SVG `<text>` 消除重影，并沿原节点形状外扩 3px 画实线高亮框。字体、字号、字重、斜体、下划线、对齐、文字色与光标色均同步节点的 `ComputedStyle` 并乘以 `viewport.zoom`。输入草稿通过 `layoutMindmap({ editingTopic })` + `alignLayoutToAnchor` 实时驱动当前节点外形与连线伸缩（锚定中心主题坐标避免左侧扩张导致全图抖动），且不写撤销栈、不触发保存。
 
-键盘契约：`Enter` 提交、`Shift+Enter` 换行、`Esc` 取消（恢复原标题）、失焦提交。
+键盘契约：`Enter` 提交、`Shift+Enter` 换行、`Esc` 取消（恢复原标题与尺寸）、`Tab` 提交并新建子主题、失焦提交。
 
 ### 底部快捷比例只修改视口
 

@@ -36,7 +36,12 @@ const HORIZONTAL_STRUCTURES = new Set<StructureClass>([
   'brace',
 ]);
 
-export type MeasureFn = (topic: Topic, style: ComputedStyle) => TopicSize;
+export type MeasureFn = (topic: Topic, style: ComputedStyle, options?: { forceTitleRow?: boolean }) => TopicSize;
+
+export interface EditingTopicDraft {
+  id: string;
+  title: string;
+}
 
 export interface LayoutOptions {
   compact: boolean;
@@ -50,6 +55,8 @@ export interface LayoutInput {
   theme: Theme;
   /** 测试可注入固定的测量函数，避免依赖字体度量。 */
   measure?: MeasureFn;
+  /** 正在编辑的主题草稿：仅影响布局预览，不修改文档。 */
+  editingTopic?: EditingTopicDraft;
   options?: Partial<LayoutOptions>;
 }
 
@@ -125,7 +132,8 @@ export function layoutMindmap(input: LayoutInput): LayoutResult {
   const theme = input.sheet.themeOverride ?? input.theme;
   const titles = new Map<string, string>();
   if (!input.measure) walkSheet(input.sheet, (topic) => { titles.set(topic.id, topic.title); });
-  const measure = input.measure ?? ((topic, style) => measureTopic(topic, style, defaultBackend(), titles.get(topic.href.slice(7))));
+  const measure: MeasureFn = input.measure
+    ?? ((topic, style, options) => measureTopic(topic, style, defaultBackend(), titles.get(topic.href.slice(7)), options));
   const structure = input.sheet.structure;
   const spacing = spacingFor(input.options?.compact ?? theme.layout.compact);
   const autoBalance = input.options?.autoBalance ?? theme.layout.autoBalance;
@@ -137,7 +145,7 @@ export function layoutMindmap(input: LayoutInput): LayoutResult {
     isRoot: true,
     isFloating: false,
     isSummary: false,
-  }, input.sheet.topicShape);
+  }, input.sheet.topicShape, input.editingTopic);
 
   const out: Out = { boxes: new Map(), sizes: new Map(), styles: new Map(), edges: [] };
   const ctx: Ctx = {
@@ -167,9 +175,52 @@ export function layoutMindmap(input: LayoutInput): LayoutResult {
       layoutHorizontal(root, autoBalance, ctx);
   }
 
-  placeFloating(input.sheet, theme, measure, ctx);
+  placeFloating(input.sheet, theme, measure, ctx, input.editingTopic);
 
   return finalize(out, spacing.padding);
+}
+
+/**
+ * 把草稿布局平移到与基准布局相同的锚点位置。
+ *
+ * 编辑左侧或顶部节点时，节点撑大会改变 `finalize` 的全局左上偏移；若不把
+ * 中心主题对齐回原世界坐标，每次击键整张图都会整体抖动。
+ */
+export function alignLayoutToAnchor(layout: LayoutResult, anchor: LayoutResult, anchorId: string): LayoutResult {
+  const nextAnchor = layout.boxes.get(anchorId);
+  const baseAnchor = anchor.boxes.get(anchorId);
+  if (!nextAnchor || !baseAnchor) return layout;
+  const dx = (baseAnchor.x + baseAnchor.width / 2) - (nextAnchor.x + nextAnchor.width / 2);
+  const dy = (baseAnchor.y + baseAnchor.height / 2) - (nextAnchor.y + nextAnchor.height / 2);
+  if (dx === 0 && dy === 0) return layout;
+
+  const boxes = new Map<string, NodeBox>();
+  for (const [id, box] of layout.boxes) {
+    boxes.set(id, { ...box, x: box.x + dx, y: box.y + dy });
+  }
+  const edges = layout.edges.map((edge) => ({
+    ...edge,
+    from: { x: edge.from.x + dx, y: edge.from.y + dy },
+    to: { x: edge.to.x + dx, y: edge.to.y + dy },
+    ...(edge.curveControls
+      ? {
+          curveControls: [
+            { x: edge.curveControls[0].x + dx, y: edge.curveControls[0].y + dy },
+            { x: edge.curveControls[1].x + dx, y: edge.curveControls[1].y + dy },
+          ] as [typeof edge.from, typeof edge.to],
+        }
+      : {}),
+  }));
+  return {
+    ...layout,
+    boxes,
+    edges,
+    bounds: {
+      ...layout.bounds,
+      x: layout.bounds.x + dx,
+      y: layout.bounds.y + dy,
+    },
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -182,11 +233,14 @@ function measureNode(
   measure: MeasureFn,
   ctx: StyleContext,
   shape?: ShapeClass,
+  editingTopic?: EditingTopicDraft,
 ): MeasuredNode {
   const resolved = resolveStyle(topic, ctx, theme);
   // 画布统一形状先于测量生效；不修改主题缓存及节点原有的显式样式。
   const style = shape === undefined || shape === resolved.shape ? resolved : { ...resolved, shape };
-  const size = measure(topic, style);
+  const isEditing = editingTopic !== undefined && topic.id === editingTopic.id;
+  const effectiveTopic = isEditing ? { ...topic, title: editingTopic.title } : topic;
+  const size = measure(effectiveTopic, style, isEditing ? { forceTitleRow: true } : undefined);
 
   // 折叠节点不测量子树——这既是性能优化，也是语义：折叠的含义就是「别管里面」。
   const children: MeasuredNode[] = [];
@@ -199,7 +253,7 @@ function measureNode(
           isRoot: false,
           isFloating: false,
           isSummary: false,
-        }, shape),
+        }, shape, editingTopic),
       );
     });
   }
@@ -807,7 +861,7 @@ function placeNodeAt(node: MeasuredNode, x: number, y: number, side: Side, ctx: 
  * 无论主结构是横向还是纵向，自由主题都按横向排列——它们是脱离结构的东西，
  * 混进纵向树里反而更乱。
  */
-function placeFloating(sheet: Sheet, theme: Theme, measure: MeasureFn, ctx: Ctx): void {
+function placeFloating(sheet: Sheet, theme: Theme, measure: MeasureFn, ctx: Ctx, editingTopic?: EditingTopicDraft): void {
   if (sheet.floatingTopics.length === 0) return;
   const { siblingGap } = ctx.spacing;
 
@@ -830,7 +884,7 @@ function placeFloating(sheet: Sheet, theme: Theme, measure: MeasureFn, ctx: Ctx)
       isRoot: false,
       isFloating: true,
       isSummary: false,
-    }, sheet.topicShape);
+    }, sheet.topicShape, editingTopic);
     subtreeHeightOf(measured, siblingGap);
     // 自由主题不参与列对齐：它们的起点是整棵树的左边界，套用主树的列坐标
     // 会被拽到树中间去。

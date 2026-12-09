@@ -18,7 +18,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
-import { layoutMindmap } from '../layout/mindmap';
+import { alignLayoutToAnchor, layoutMindmap } from '../layout/mindmap';
+import { NODE_METRICS } from '../layout/constants';
 import { layoutAnnotations } from '../layout/annotations';
 import type { LayoutResult, NodeBox, Rect } from '../layout/types';
 import type { ComputedStyle, Sheet, Theme, RelationshipRouting } from '../model/types';
@@ -103,6 +104,10 @@ export function MindMapViewer({
   useEffect(() => setRoutingDraft(null), [sheet, readOnly]);
   const [editingRelationshipId, setEditingRelationshipId] = useState<string | null>(null);
   useEffect(() => setEditingRelationshipId(null), [sheet.id, readOnly]);
+  const [editingDraft, setEditingDraft] = useState<{ id: string; title: string } | null>(null);
+  useEffect(() => {
+    setEditingDraft((current) => (editingId && current?.id === editingId ? current : null));
+  }, [editingId, sheet.id, readOnly]);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [innerViewport, setInnerViewport] = useState<Viewport>(
     initialViewport ?? { x: 0, y: 0, zoom: 1 },
@@ -128,10 +133,33 @@ export function MindMapViewer({
     [controlledViewport, onViewportChange],
   );
 
-  const layout = useMemo(
+  const baseLayout = useMemo(
     () => providedLayout ?? layoutMindmap({ sheet, theme }),
     [providedLayout, sheet, theme],
   );
+
+  const editingOriginalTitle = useMemo(
+    () => (editingId ? findTitle(sheet, editingId) : ''),
+    [sheet, editingId],
+  );
+
+  const activeDraftTitle = editingId && editingDraft?.id === editingId ? editingDraft.title : editingOriginalTitle;
+  const isEditingTopic = !readOnly && editingId !== null && baseLayout.boxes.has(editingId);
+  const baseEditingSize = isEditingTopic && editingId ? baseLayout.sizes.get(editingId) : undefined;
+  const needsDraftLayout = isEditingTopic && (
+    activeDraftTitle !== editingOriginalTitle
+    || (baseEditingSize !== undefined && baseEditingSize.lines.length === 0)
+  );
+
+  const layout = useMemo(() => {
+    if (!needsDraftLayout || !editingId) return baseLayout;
+    const draftLayout = layoutMindmap({
+      sheet,
+      theme,
+      editingTopic: { id: editingId, title: activeDraftTitle },
+    });
+    return alignLayoutToAnchor(draftLayout, baseLayout, sheet.rootTopic.id);
+  }, [needsDraftLayout, editingId, sheet, theme, activeDraftTitle, baseLayout]);
 
   const effectiveTheme = sheet.themeOverride ?? theme;
 
@@ -442,15 +470,19 @@ export function MindMapViewer({
             key={editingBox.id}
             box={editingBox}
             style={editingStyle}
-            // 一律用「文字矩形」定位：只有带标记/备注时才给 contentRect 的话，
-            // 普通主题会退回「盒子左上角 + 8/12 内边距」，编辑时文字看起来像
-            // 没居中（垂直方向尤其明显）。
             contentRect={editingSize ? topicContentGeometry(editingBox, editingStyle, editingSize.lines, editingSize.image, editingSize.markers, editingSize.details).textRect : undefined}
-            textHeight={editingSize ? editingSize.lines.length * Math.round(editingStyle.fontSize * 1.4) : editingBox.height}
             viewport={viewport}
-            initialValue={findTitle(sheet, editingBox.id)}
-            onCommit={(value, options) => commitTitle(editingBox.id, value, options)}
-            onCancel={cancelEdit}
+            initialValue={editingOriginalTitle}
+            accessibleLabel={t('editor.editTopicTitle')}
+            onDraftChange={(next) => setEditingDraft(next === null ? null : { id: editingBox.id, title: next })}
+            onCommit={(value, options) => {
+              setEditingDraft(null);
+              commitTitle(editingBox.id, value, options);
+            }}
+            onCancel={() => {
+              setEditingDraft(null);
+              cancelEdit();
+            }}
           />
         ) : null}
       </div>
@@ -472,30 +504,35 @@ function findTitle(sheet: Sheet, id: string): string {
 interface EditingOverlayProps {
   box: NodeBox;
   style: ComputedStyle;
-  /**
-   * 文本块的世界高度（不含图片）。
-   *
-   * 带图片的节点，盒子高度里有一大半是图。输入框若照着盒子高度画，双击一个
-   * 带大图的节点就会弹出一块把图整个盖住的白框。只覆盖文本那一段更符合直觉。
-   */
-  textHeight: number;
   contentRect?: Rect;
   viewport: Viewport;
   initialValue: string;
+  accessibleLabel: string;
+  onDraftChange(value: string | null): void;
   onCommit(value: string, options?: CommitTitleOptions): void;
   onCancel(): void;
 }
 
 /**
- * 编辑态输入框。
+ * 编辑态原地透明输入框。
  *
- * 用绝对定位的 `<textarea>` 叠在 SVG 上，而不是 `<foreignObject>`：
- * Safari 对 `foreignObject` 里的表单控件有已知的焦点与输入法问题
- * （docs/05 §4.3 的风险表里也记了这一条）。
+ * 仍用绝对定位的 `<textarea>` 叠在 SVG 上，而不是 `<foreignObject>`：
+ * Safari 对 `foreignObject` 里的表单控件有已知的焦点与输入法问题。
  *
- * 位置按当前 viewport 换算成屏幕坐标——所以缩放、平移时输入框会跟着走。
+ * 与早先白底蓝框不同：编辑态隐藏节点底层 SVG `<text>` 并沿节点轮廓画高亮框，
+ * 输入框完全透明且随实时草稿布局对齐到 `textRect`，让文字直接落在原主题框内。
  */
-function EditingOverlay({ box, style, textHeight, contentRect, viewport, initialValue, onCommit, onCancel }: EditingOverlayProps) {
+function EditingOverlay({
+  box,
+  style,
+  contentRect,
+  viewport,
+  initialValue,
+  accessibleLabel,
+  onDraftChange,
+  onCommit,
+  onCancel,
+}: EditingOverlayProps) {
   const [value, setValue] = useState(initialValue);
   const ref = useRef<HTMLTextAreaElement | null>(null);
   const settled = useRef(false);
@@ -510,41 +547,49 @@ function EditingOverlay({ box, style, textHeight, contentRect, viewport, initial
   const settle = (commit: boolean, options?: CommitTitleOptions) => {
     if (settled.current) return;
     settled.current = true;
+    onDraftChange(null);
     if (commit) onCommit(value, options);
     else onCancel();
   };
 
   const zoom = viewport.zoom;
-  const lineHeight = Math.round(style.fontSize * 1.4);
-  const baseWidth = (contentRect ? contentRect.width + 4 : box.width) * zoom;
-  const baseHeight = contentRect ? (contentRect.height + 4) * zoom : Math.max(textHeight * zoom + 16, lineHeight * zoom + 16);
+  const lineHeight = Math.round(style.fontSize * NODE_METRICS.lineHeightRatio);
+  const rect: Rect = contentRect ?? {
+    x: box.x + NODE_METRICS.paddingX,
+    y: box.y + Math.max(0, (box.height - lineHeight) / 2),
+    width: Math.max(16, box.width - NODE_METRICS.paddingX * 2),
+    height: lineHeight,
+  };
+  // 给 2~4px 水平容错（严格限制在节点左右内边距内），避免 Canvas 测量与 DOM 排版
+  // 之间的亚像素误差让 textarea 提前一拍折行。
+  const horizontalSlack = Math.min(4, NODE_METRICS.paddingX * zoom);
+  const leftOffset = style.textAlign === 'center' ? horizontalSlack / 2 : style.textAlign === 'right' ? horizontalSlack : 0;
+  const boxWidth = Math.max(16 * zoom, rect.width * zoom + horizontalSlack);
+  const boxHeight = Math.max(lineHeight * zoom, rect.height * zoom);
 
-  /**
-   * 输入时让输入框跟着内容长大。
-   *
-   * 编辑框初始尺寸就是文字区域本身，多打几个字就超出去了——之前内容会被裁掉，
-   * 用户看不到自己刚打的字（Web 端同样如此）。这里按内容重新量高宽，并按对齐
-   * 方式把左边界挪一下，让「居中/右对齐」的主题看起来仍然是对齐的。
-   */
+  // 绝不将 width 设为 'auto'：textarea 默认 cols=20/rows=2 会把空标题撑成大框。
+  // 宽度完全跟随实时布局，高度只在字体微差造成额外一行时向上兼容，避免末尾被裁。
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    el.style.height = 'auto';
-    el.style.width = 'auto';
-    const nextHeight = Math.max(baseHeight, el.scrollHeight);
-    const nextWidth = Math.max(baseWidth, el.scrollWidth + 2);
-    el.style.height = `${nextHeight}px`;
-    el.style.width = `${nextWidth}px`;
-    const delta = nextWidth - baseWidth;
-    const left = (contentRect ? contentRect.x - 2 : box.x) * zoom;
-    el.style.left = `${viewport.x + left - (style.textAlign === 'center' ? delta / 2 : style.textAlign === 'right' ? delta : 0)}px`;
-  }, [value, baseHeight, baseWidth, box.x, contentRect, style.textAlign, viewport.x, zoom]);
+    el.style.height = `${boxHeight}px`;
+    if (el.scrollHeight > boxHeight + 1) {
+      el.style.height = `${el.scrollHeight}px`;
+    }
+  }, [value, boxHeight, boxWidth, zoom]);
 
   return (
     <textarea
       ref={ref}
+      rows={1}
+      aria-label={accessibleLabel}
+      data-topic-inline-editor=""
       value={value}
-      onChange={(event) => setValue(event.target.value)}
+      onChange={(event) => {
+        const next = event.target.value;
+        setValue(next);
+        onDraftChange(next);
+      }}
       onBlur={() => settle(true)}
       onKeyDown={(event) => {
         // 候选确认/取消属于输入法，不能提前提交、创建子主题或退出编辑。
@@ -575,20 +620,24 @@ function EditingOverlay({ box, style, textHeight, contentRect, viewport, initial
         }
       }}
       spellCheck={false}
-      className="absolute m-0 resize-none overflow-hidden rounded-md border-2 bg-white p-0 outline-none"
+      className="absolute m-0 box-border resize-none overflow-hidden border-0 bg-transparent p-0 shadow-none outline-none"
       style={{
-        left: viewport.x + (contentRect ? contentRect.x - 2 : box.x) * zoom,
-        top: viewport.y + (contentRect ? contentRect.y - 2 : box.y) * zoom,
-        width: (contentRect ? contentRect.width + 4 : box.width) * zoom,
-        height: contentRect ? (contentRect.height + 4) * zoom : Math.max(textHeight * zoom + 16, lineHeight * zoom + 16),
-        padding: contentRect ? 0 : `${8 * zoom}px ${12 * zoom}px`,
+        left: viewport.x + rect.x * zoom - leftOffset,
+        top: viewport.y + rect.y * zoom,
+        width: boxWidth,
+        height: boxHeight,
         fontFamily: fontStack(style.fontFamily),
         fontSize: style.fontSize * zoom,
         fontWeight: style.fontWeight,
+        fontStyle: style.fontStyle,
+        textDecoration: style.textDecoration,
         lineHeight: `${lineHeight * zoom}px`,
         textAlign: style.textAlign,
         color: style.textColor,
-        borderColor: 'var(--wmind-selection, #1E88E5)',
+        caretColor: style.textColor,
+        whiteSpace: 'pre-wrap',
+        wordBreak: 'break-word',
+        overflowWrap: 'anywhere',
       }}
     />
   );

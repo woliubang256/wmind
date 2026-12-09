@@ -69,6 +69,13 @@ export interface TopicNodeProps {
 const SELECTION_INSET = 3;
 const BADGE_RADIUS = 9;
 
+function outlineRadius(box: NodeBox, style: ComputedStyle): number {
+  if (style.shape === 'capsule') return box.height / 2 + SELECTION_INSET;
+  if (style.shape === 'rect') return 4;
+  if (style.shape === 'rounded-rect') return Math.min(10, box.height / 2) + SELECTION_INSET;
+  return Math.min(12, box.height / 2) + SELECTION_INSET;
+}
+
 export const TopicNode = memo(function TopicNode({
   box,
   style,
@@ -148,28 +155,30 @@ export const TopicNode = memo(function TopicNode({
       {markerRects.map(({ marker, x, y, size }, index) => <MarkerIcon key={`${marker.markerId}-${index}`} markerId={marker.markerId} backdrop
         x={x} y={y} width={size} height={size} pointerEvents="none" />)}
 
-      <text
-        x={textX}
-        y={firstY}
-        textAnchor={anchor}
-        pointerEvents="none"
-        aria-hidden="true"
-        style={{
-          // 与 Canvas 测量用同一串字体栈，否则测出来的宽度与实际渲染对不上。
-          fontFamily: fontStack(style.fontFamily),
-          fontSize: style.fontSize,
-          fontWeight: style.fontWeight,
-          fontStyle: style.fontStyle,
-          textDecoration: style.textDecoration,
-          fill: style.textColor,
-        }}
-      >
-        {lines.map((line, index) => (
-          <tspan key={index} x={textX} y={firstY + index * lineHeight}>
-            {line === '' ? '\u00a0' : line}
-          </tspan>
-        ))}
-      </text>
+      {!editing && lines.length > 0 ? (
+        <text
+          x={textX}
+          y={firstY}
+          textAnchor={anchor}
+          pointerEvents="none"
+          aria-hidden="true"
+          style={{
+            // 与 Canvas 测量用同一串字体栈，否则测出来的宽度与实际渲染对不上。
+            fontFamily: fontStack(style.fontFamily),
+            fontSize: style.fontSize,
+            fontWeight: style.fontWeight,
+            fontStyle: style.fontStyle,
+            textDecoration: style.textDecoration,
+            fill: style.textColor,
+          }}
+        >
+          {lines.map((line, index) => (
+            <tspan key={index} x={textX} y={firstY + index * lineHeight}>
+              {line === '' ? '\u00a0' : line}
+            </tspan>
+          ))}
+        </text>
+      ) : null}
 
       {/* 同一个 g 跨展开/折叠复用，键盘激活后不能卸载按钮导致焦点丢失。 */}
       {showCollapseToggle ? (
@@ -210,13 +219,26 @@ export const TopicNode = memo(function TopicNode({
         </g>
       ) : null}
 
-      {selected && !editing ? (
+      {editing ? (
+        <rect
+          data-topic-editing-ring=""
+          x={box.x - SELECTION_INSET}
+          y={box.y - SELECTION_INSET}
+          width={box.width + SELECTION_INSET * 2}
+          height={(box.outerHeight ?? box.height) + SELECTION_INSET * 2}
+          rx={outlineRadius(box, style)}
+          fill="none"
+          stroke="var(--wmind-selection, #1E88E5)"
+          strokeWidth={2}
+          pointerEvents="none"
+        />
+      ) : selected ? (
         <rect
           x={box.x - SELECTION_INSET}
           y={box.y - SELECTION_INSET}
           width={box.width + SELECTION_INSET * 2}
           height={(box.outerHeight ?? box.height) + SELECTION_INSET * 2}
-          rx={Math.min(12, box.height / 2) + SELECTION_INSET}
+          rx={outlineRadius(box, style)}
           fill="none"
           stroke="var(--wmind-selection, #1E88E5)"
           strokeWidth={2}

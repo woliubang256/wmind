@@ -154,6 +154,7 @@
     "toolbar.actions": "Actions",
     "back": "Back",
     "titlePlaceholder": "Untitled map",
+    "editTopicTitle": "Edit topic text",
     "undo": "Undo",
     "redo": "Redo",
     "addChild": "Add subtopic",
