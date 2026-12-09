@@ -20,7 +20,7 @@
  * 查看器本身不含任何交互：它拿到的是插件列表，只读预览时换一批插件即可。
  */
 
-import { Suspense, lazy, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { LoadingState } from '@/components/ui/loading-state';
 import { Link, useParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
@@ -50,7 +50,7 @@ import { EDITOR_PLUGINS, READ_ONLY_PLUGINS } from '@/editor/viewer/plugins';
 import { shouldSuppressCanvasClick } from '@/editor/viewer/plugins/canvas-gestures';
 import { MindMapViewer } from '@/editor/viewer/mind-map-viewer';
 import { topicElementId } from '@/editor/viewer/a11y-ids';
-import type { Topic, TopicImagePosition } from '@/editor/model/types';
+import type { Topic, TopicImagePosition, TopicPosition } from '@/editor/model/types';
 import type { Style, Theme } from '@/editor/model/types';
 import {
   applyThemeCommand,
@@ -69,8 +69,10 @@ import { isTextEntryTarget } from '@/editor/interaction/keymap';
 import { useEditorActions } from '@/editor/interaction/use-editor-actions';
 import {
   addChildCommand,
+  addFloatingTopicCommand,
   addSiblingCommand,
   detachTopicsCommand,
+  moveFloatingTopicsCommand,
   moveTopicsCommand,
   removeTopicsCommand,
   renameTopicCommand,
@@ -501,6 +503,62 @@ function Workspace({ uid, enabled, initialDraft, initialThumbnailUrl }: Workspac
     ready: fonts.ready, surfaceKey: view, resetKey: documentLoadGeneration,
     onSave: preview ? undefined : (id, view) => store.getState().saveCanvasView(id, view),
   });
+
+  // 新建或自由移动自由主题时若扩展了全图左上边界，finalize 会平移全部世界坐标；
+  // 记录操作前中心主题的中心坐标，布局更新后反向补偿 viewport，保证画面零跳动。
+  const pendingRootAnchorRef = useRef<{ sheetId: string; x: number; y: number } | null>(null);
+  const captureRootAnchor = useCallback(() => {
+    const rootBox = layout.boxes.get(sheet.rootTopic.id);
+    if (!rootBox) return;
+    pendingRootAnchorRef.current = {
+      sheetId: sheet.id,
+      x: rootBox.x + rootBox.width / 2,
+      y: rootBox.y + rootBox.height / 2,
+    };
+  }, [layout, sheet.id, sheet.rootTopic.id]);
+
+  useLayoutEffect(() => {
+    const anchor = pendingRootAnchorRef.current;
+    if (!anchor) return;
+    if (anchor.sheetId !== sheet.id) {
+      pendingRootAnchorRef.current = null;
+      return;
+    }
+    const rootBox = layout.boxes.get(sheet.rootTopic.id);
+    if (!rootBox) return;
+    const dx = (rootBox.x + rootBox.width / 2) - anchor.x;
+    const dy = (rootBox.y + rootBox.height / 2) - anchor.y;
+    pendingRootAnchorRef.current = null;
+    if (dx !== 0 || dy !== 0) {
+      setViewport((prev) => ({ ...prev, x: prev.x - dx * prev.zoom, y: prev.y - dy * prev.zoom }));
+    }
+  }, [layout, sheet.id, sheet.rootTopic.id, setViewport]);
+
+  const addFloatingTopicAt = useCallback(
+    (position: TopicPosition) => {
+      captureRootAnchor();
+      setActiveAnnotation(null);
+      setSelectedImageId(null);
+      store.getState().dispatch(addFloatingTopicCommand(t('editor.floatingTopicDefault'), position));
+    },
+    [captureRootAnchor, store, t],
+  );
+
+  const moveFloatingTopicsAt = useCallback(
+    (updates: { id: string; position: TopicPosition }[]) => {
+      captureRootAnchor();
+      store.getState().dispatch(moveFloatingTopicsCommand(updates));
+    },
+    [captureRootAnchor, store],
+  );
+
+  const detachTopicsAt = useCallback(
+    (ids: string[], position?: TopicPosition) => {
+      captureRootAnchor();
+      store.getState().dispatch(detachTopicsCommand(ids, position));
+    },
+    [captureRootAnchor, store],
+  );
 
   // 显式操作使用最新的内容范围；首屏、切画布、窗口变化由视图 hook 恢复，
   // 不因每次编辑或 resize 抢走已保存的缩放与观察中心。
@@ -1238,9 +1296,9 @@ function Workspace({ uid, enabled, initialDraft, initialThumbnailUrl }: Workspac
                 onMoveTopics={(ids, parentId, index) => {
                   store.getState().dispatch(moveTopicsCommand(ids, parentId, index));
                 }}
-                onDetachTopics={(ids) => {
-                  store.getState().dispatch(detachTopicsCommand(ids));
-                }}
+                onDetachTopics={detachTopicsAt}
+                onAddFloatingTopic={addFloatingTopicAt}
+                onMoveFloatingTopics={moveFloatingTopicsAt}
                 selectedImageId={preview ? null : selectedImageId}
                 onSelectImage={(id) => {
                   setSelectedImageId(id);

@@ -136,6 +136,11 @@ export interface TopicNotes {
   html: string;
 }
 
+export interface TopicPosition {
+  x: number;
+  y: number;
+}
+
 export interface Topic {
   id: string;
   title: string;
@@ -148,6 +153,8 @@ export interface Topic {
   labels: string[];
   markers: Marker[];
   image: TopicImage | null;
+  /** 自由主题相对中心主题中心的偏移坐标；缺省按自动排布放置。 */
+  position?: TopicPosition;
   /** Insert 新增的附加内容；旧文件可省略。 */
   content?: TopicContent;
   children: {

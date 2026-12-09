@@ -13,7 +13,7 @@ import type { AnnotationLayout } from '../layout/annotations';
  */
 
 import type { ComponentType, RefObject } from 'react';
-import type { Sheet, Theme, RelationshipRouting, TopicImagePosition } from '../model/types';
+import type { Sheet, Theme, RelationshipRouting, TopicImagePosition, TopicPosition } from '../model/types';
 import type { LayoutResult, Point } from '../layout/types';
 
 export interface Viewport {
@@ -68,8 +68,12 @@ export interface ViewerContextValue {
   beginRelationshipEdit(id: string): void;
   /** 拖拽落定：把一组节点移到新父节点下（`index` 省略表示追加到末尾）。 */
   moveTopics(ids: string[], parentId: string, index?: number): void;
-  /** 拖到空白处：把一组节点转为自由主题。 */
-  detachTopics(ids: string[]): void;
+  /** 拖到空白处：把一组节点转为自由主题（可选停留在松手位置）。 */
+  detachTopics(ids: string[], position?: TopicPosition): void;
+  /** 双击画布空白处：在指定相对坐标新建自由主题。 */
+  addFloatingTopic(position: TopicPosition): void;
+  /** 拖动已有自由主题到新位置。 */
+  moveFloatingTopics(updates: { id: string; position: TopicPosition }[]): void;
   /** 当前被选中的图片所属主题 id。 */
   selectedImageId: string | null;
   selectImage(id: string | null): void;

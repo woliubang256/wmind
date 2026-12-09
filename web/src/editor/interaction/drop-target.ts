@@ -28,7 +28,7 @@ const RETURN_MARGIN = 24;
 /** 上下边缘判定为「同级插入」的比例。 */
 const EDGE_RATIO = 0.25;
 
-export type DropMode = 'child' | 'before' | 'after' | 'detach' | 'restore';
+export type DropMode = 'child' | 'before' | 'after' | 'detach' | 'restore' | 'reposition';
 
 export type DropRejection = 'self' | 'descendant' | 'root' | 'floating-target';
 
@@ -102,8 +102,19 @@ export function resolveDrop(
     };
   }
 
-  // 空白处：脱离树。自由主题与根已经在树外，没有可脱离的东西。
+  // 空白处：普通节点脱离树；全部为自由主题时支持直接自由移动定位。
   if (!nearest || nearest.distance > DROP_MARGIN) {
+    if (dragSet.length > 0 && dragSet.every((found) => found.isFloating)) {
+      return {
+        mode: 'reposition',
+        targetId: null,
+        parentId: null,
+        index: null,
+        valid: true,
+        reason: null,
+        noop: false,
+      };
+    }
     const detachable = dragSet.filter((found) => found.parent !== null);
     if (detachable.length === 0) return null;
     return {
@@ -139,8 +150,8 @@ export function resolveDrop(
   });
 
   if (dragIds.includes(box.id)) return reject('self');
-  // 根与自由主题不能移动（自由主题没有父节点，语义上已经是「脱离」状态）。
-  if (dragSet.some((found) => found.parent === null)) return reject('root');
+  // 根节点不能移动；自由主题允许拖回主树挂载。
+  if (dragSet.some((found) => found.parent === null && !found.isFloating)) return reject('root');
   // 自由主题没有子树语义，不能当父节点。
   if (target.isFloating) return reject('floating-target');
   // 拖到自己的后代里 = 把这棵子树从文档里摘掉，内容全丢。

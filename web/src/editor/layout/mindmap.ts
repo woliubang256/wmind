@@ -869,11 +869,10 @@ function placeNodeAt(node: MeasuredNode, x: number, y: number, side: Side, ctx: 
 // ---------------------------------------------------------------------------
 
 /**
- * 自由主题排在整棵树的下方，按文档顺序纵向排列（横向展开）。
+ * 自由主题排布。
  *
- * 文档模型里自由主题没有坐标（见 docs/03 §2.2：`floatingTopics` 只是数组），
- * 所以「用户拖到哪里就停在哪里」需要额外的位置字段。在那之前用确定性排布：
- * 至少它们可见、可编辑、可被拖回树上。
+ * 带 `position` 的自由主题以中心主题中心为原点精确摆放（与 XMind 同构）；
+ * 缺省 `position` 的既有自由主题继续排在主树下方，保持老文档兼容。
  *
  * 无论主结构是横向还是纵向，自由主题都按横向排列——它们是脱离结构的东西，
  * 混进纵向树里反而更乱。
@@ -900,6 +899,10 @@ function placeFloating(
     maxY = 0;
   }
 
+  const rootBox = ctx.out.boxes.get(sheet.rootTopic.id);
+  const rootCenterX = rootBox ? rootBox.x + rootBox.width / 2 : 0;
+  const rootCenterY = rootBox ? rootBox.y + rootBox.height / 2 : 0;
+
   let cursor = maxY + siblingGap * 2;
   for (const floating of sheet.floatingTopics) {
     const measured = measureNode(floating, theme, measure, {
@@ -910,10 +913,15 @@ function placeFloating(
       isSummary: false,
     }, sheet.topicShape, editingTopic, imageOverride);
     subtreeHeightOf(measured, siblingGap);
-    // 自由主题不参与列对齐：它们的起点是整棵树的左边界，套用主树的列坐标
-    // 会被拽到树中间去。
-    placeSubtreeH(measured, 'right', minX, cursor, ctx, false);
-    cursor += measured.subtreeHeight + siblingGap;
+    if (floating.position) {
+      const leftX = rootCenterX + floating.position.x - measured.size.width / 2;
+      const topY = rootCenterY + floating.position.y - measured.subtreeHeight / 2;
+      placeSubtreeH(measured, 'right', leftX, topY, ctx, false);
+    } else {
+      // 无显式坐标的自由主题排在主树下方，不参与列对齐。
+      placeSubtreeH(measured, 'right', minX, cursor, ctx, false);
+      cursor += measured.subtreeHeight + siblingGap;
+    }
   }
 }
 

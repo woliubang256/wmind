@@ -169,8 +169,16 @@ export function DragPlugin() {
       setView(null);
       if (svg.hasPointerCapture(event.pointerId)) svg.releasePointerCapture(event.pointerId);
 
-      const { layout: currentLayout, sheet, viewport, toWorld, setSelection, moveTopics, detachTopics } =
-        latest.current;
+      const {
+        layout: currentLayout,
+        sheet,
+        viewport,
+        toWorld,
+        setSelection,
+        moveTopics,
+        detachTopics,
+        moveFloatingTopics,
+      } = latest.current;
 
       // 没越过阈值 = 一次普通点击。多选状态下点其中一个节点，收敛到它。
       // 带修饰键的点击是「加选 / 减选」，收敛会把刚加上的那个又踢掉。
@@ -179,17 +187,41 @@ export function DragPlugin() {
         return;
       }
 
+      const dropWorld = toWorld(event.clientX, event.clientY);
       const candidate = resolveDrop(
         currentLayout.boxes,
         sheet,
         current.ids,
-        toWorld(event.clientX, event.clientY),
+        dropWorld,
         { anchorId: current.anchorId, zoom: viewport.zoom },
       );
       if (!candidate || !candidate.valid || candidate.noop) return;
 
-      if (candidate.mode === 'detach') detachTopics(current.ids);
-      else if (candidate.parentId) {
+      const rootBox = currentLayout.boxes.get(sheet.rootTopic.id);
+      const rootCenterX = rootBox ? rootBox.x + rootBox.width / 2 : 0;
+      const rootCenterY = rootBox ? rootBox.y + rootBox.height / 2 : 0;
+
+      if (candidate.mode === 'reposition') {
+        const dx = dropWorld.x - current.startWorld.x;
+        const dy = dropWorld.y - current.startWorld.y;
+        const updates = current.ids.flatMap((id) => {
+          const box = currentLayout.boxes.get(id);
+          if (!box) return [];
+          return [{
+            id,
+            position: {
+              x: Math.round(box.x + box.width / 2 + dx - rootCenterX),
+              y: Math.round(box.y + box.height / 2 + dy - rootCenterY),
+            },
+          }];
+        });
+        if (updates.length > 0) moveFloatingTopics(updates);
+      } else if (candidate.mode === 'detach') {
+        detachTopics(current.ids, {
+          x: Math.round(dropWorld.x - rootCenterX),
+          y: Math.round(dropWorld.y - rootCenterY),
+        });
+      } else if (candidate.parentId) {
         moveTopics(current.ids, candidate.parentId, candidate.index ?? undefined);
       }
     };
@@ -278,7 +310,7 @@ export function DragPlugin() {
             stroke={ACCENT}
             strokeWidth={2}
           />
-        ) : candidate.mode === 'detach' ? null : (
+        ) : candidate.mode === 'detach' || candidate.mode === 'reposition' ? null : (
           <line
             x1={target.x}
             x2={target.x + target.width}

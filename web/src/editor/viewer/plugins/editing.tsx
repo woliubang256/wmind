@@ -22,9 +22,9 @@ export function EditingPlugin() {
     if (!svg) return undefined;
 
     const onDoubleClick = (event: MouseEvent) => {
-      if (shouldSuppressCanvasClick(event)) return;
+      if (event.button !== 0 || shouldSuppressCanvasClick(event)) return;
       const target = event.target as Element | null;
-      if (target?.closest('[data-image-resize-handle]')) return;
+      if (target?.closest('[data-image-resize-handle], [data-collapse-toggle], [data-topic-content-kind]')) return;
       const imageHit = target?.closest('[data-topic-image]');
       if (imageHit) {
         const imageTopicId = imageHit.getAttribute('data-topic-image');
@@ -34,12 +34,26 @@ export function EditingPlugin() {
         return;
       }
       const node = target?.closest('[data-topic-id], [data-summary-id]');
-      if (!node) return;
-      const id = node.getAttribute('data-topic-id') ?? node.getAttribute('data-summary-id');
-      if (!id) return;
+      if (node) {
+        const id = node.getAttribute('data-topic-id') ?? node.getAttribute('data-summary-id');
+        if (!id) return;
+        event.preventDefault();
+        latest.current.selectImage(null);
+        latest.current.beginEdit(id);
+        return;
+      }
+      // 避开联系线、控制柄、边界等附属结构：它们各有双击或点击交互。
+      if (target?.closest('[data-relationship-id], [data-routing-relationship-id], [data-boundary-id]')) return;
+      const { layout, sheet, toWorld, selectImage, addFloatingTopic } = latest.current;
+      const rootBox = layout.boxes.get(sheet.rootTopic.id);
+      if (!rootBox) return;
       event.preventDefault();
-      latest.current.selectImage(null);
-      latest.current.beginEdit(id);
+      selectImage(null);
+      const world = toWorld(event.clientX, event.clientY);
+      addFloatingTopic({
+        x: Math.round(world.x - (rootBox.x + rootBox.width / 2)),
+        y: Math.round(world.y - (rootBox.y + rootBox.height / 2)),
+      });
     };
 
     svg.addEventListener('dblclick', onDoubleClick);

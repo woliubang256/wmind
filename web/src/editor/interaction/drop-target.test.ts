@@ -158,8 +158,21 @@ describe('resolveDrop', () => {
     });
   });
 
-  it('自由主题拖到空白什么都不发生', () => {
-    expect(resolveDrop(boxes(), sheet(), ['f1'], { x: 900, y: 900 })).toBeNull();
+  it('自由主题拖到空白处进入自由重定位模式', () => {
+    expect(resolveDrop(boxes(), sheet(), ['f1'], { x: 900, y: 900 })).toMatchObject({
+      mode: 'reposition',
+      valid: true,
+      noop: false,
+    });
+  });
+
+  it('自由主题拖到主树节点上可以挂回主树', () => {
+    expect(resolveDrop(boxes(), sheet(), ['f1'], center('b'))).toMatchObject({
+      mode: 'child',
+      parentId: 'b',
+      valid: true,
+      noop: false,
+    });
   });
 
   it('拖回原位是合法但无需执行的落点', () => {

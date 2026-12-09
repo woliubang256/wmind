@@ -168,6 +168,7 @@
     "undo": "撤销",
     "redo": "重做",
     "addChild": "新建子主题",
+    "floatingTopicDefault": "自由主题",
     "delete": "删除所选",
     "collapse": "折叠 / 展开",
     "zoomOut": "缩小",

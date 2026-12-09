@@ -15,7 +15,7 @@ import {
   isDescendant,
   walkSheet,
 } from '../model/traverse';
-import type { Sheet, Topic, WmindDocument } from '../model/types';
+import type { Sheet, Topic, TopicPosition, WmindDocument } from '../model/types';
 import { defineCommand, type CommandResult, type EditorCommand } from './types';
 
 /** 从父数组里摘掉一个节点。返回是否真的摘掉了。 */
@@ -109,6 +109,9 @@ export function addSiblingCommand(siblingId: string, title = ''): EditorCommand 
 
       const topic = createTopic({ id: ctx.nextId(), title });
       if (found.isFloating) {
+        if (found.topic.position) {
+          topic.position = { x: found.topic.position.x, y: found.topic.position.y + 56 };
+        }
         found.sheet.floatingTopics.splice(found.index + 1, 0, topic);
       } else if (found.parent) {
         found.parent.children.attached.splice(found.index + 1, 0, topic);
@@ -117,6 +120,48 @@ export function addSiblingCommand(siblingId: string, title = ''): EditorCommand 
         found.topic.children.attached.push(topic);
       }
       return { select: [topic.id], edit: true };
+    },
+  });
+}
+
+/** 在指定坐标（相对中心主题中心）新建一个自由主题并立即进入编辑态。 */
+export function addFloatingTopicCommand(title = '', position?: TopicPosition): EditorCommand {
+  return defineCommand({
+    type: 'topic.add-floating',
+    label: '新建自由主题',
+    apply(draft, ctx): CommandResult | void {
+      const sheet = draft.sheets.find((item) => item.id === ctx.sheetId);
+      if (!sheet) return;
+      const topic = createTopic({ id: ctx.nextId(), title });
+      if (position && Number.isFinite(position.x) && Number.isFinite(position.y)) {
+        topic.position = { x: Math.round(position.x), y: Math.round(position.y) };
+      }
+      sheet.floatingTopics.push(topic);
+      return { select: [topic.id], edit: true };
+    },
+  });
+}
+
+/** 批量移动自由主题的画布坐标（一次拖拽 = 一条撤销记录）。 */
+export function moveFloatingTopicsCommand(
+  updates: readonly { id: string; position: TopicPosition }[],
+): EditorCommand {
+  return defineCommand({
+    type: 'topic.move-floating',
+    label: updates.length > 1 ? `移动 ${updates.length} 个自由主题` : '移动自由主题',
+    apply(draft, ctx): CommandResult | void {
+      const sheet = draft.sheets.find((item) => item.id === ctx.sheetId);
+      if (!sheet || updates.length === 0) return;
+      const moved: string[] = [];
+      for (const item of updates) {
+        if (!Number.isFinite(item.position.x) || !Number.isFinite(item.position.y)) continue;
+        const topic = sheet.floatingTopics.find((t) => t.id === item.id);
+        if (!topic) continue;
+        topic.position = { x: Math.round(item.position.x), y: Math.round(item.position.y) };
+        moved.push(topic.id);
+      }
+      if (moved.length === 0) return;
+      return { select: moved };
     },
   });
 }
@@ -254,7 +299,7 @@ export function moveTopicsCommand(
         if (id === newParentId) return;
         const found = findTopic(draft, id);
         if (!found) continue;
-        if (!found.parent) return; // 根与自由主题不参与移动
+        if (!found.parent && !found.isFloating) return; // 根节点不参与移动
         if (isDescendant(found.topic, newParentId)) return;
         moving.push(found.topic);
       }
@@ -262,7 +307,10 @@ export function moveTopicsCommand(
 
       for (const id of moving.map((topic) => topic.id)) {
         const found = findTopic(draft, id);
-        if (found?.parent) detachFromParent(found.sheet, found);
+        if (found && (found.parent || found.isFloating)) {
+          detachFromParent(found.sheet, found);
+          delete found.topic.position;
+        }
       }
 
       const siblings = target.topic.children.attached;
@@ -284,18 +332,25 @@ export function moveTopicCommand(id: string, newParentId: string, index?: number
  *
  * 批量版本同样是为了「一次拖拽 = 一条历史」。
  */
-export function detachTopicsCommand(ids: readonly string[]): EditorCommand {
+export function detachTopicsCommand(ids: readonly string[], position?: TopicPosition): EditorCommand {
   return defineCommand({
     type: 'topic.detach',
     label: ids.length > 1 ? `${ids.length} 个主题转为自由主题` : '转为自由主题',
     apply(draft): CommandResult | void {
       const moved: Topic[] = [];
+      const hasPos = Boolean(position && Number.isFinite(position.x) && Number.isFinite(position.y));
       for (const id of topLevelOnly(draft, ids)) {
         const found = findTopic(draft, id);
         if (!found) continue;
         if (!found.parent) continue; // 根与已是自由主题的节点不动
         const topic = found.topic;
         detachFromParent(found.sheet, found);
+        if (hasPos && position) {
+          topic.position = {
+            x: Math.round(position.x),
+            y: Math.round(position.y + moved.length * 48),
+          };
+        }
         found.sheet.floatingTopics.push(topic);
         moved.push(topic);
       }

@@ -23,7 +23,7 @@ import { alignLayoutToAnchor, layoutMindmap, type ImageResizeDraft } from '../la
 import { NODE_METRICS } from '../layout/constants';
 import { layoutAnnotations } from '../layout/annotations';
 import type { LayoutResult, NodeBox, Rect } from '../layout/types';
-import type { ComputedStyle, Sheet, Theme, RelationshipRouting, TopicImagePosition } from '../model/types';
+import type { ComputedStyle, Sheet, Theme, RelationshipRouting, TopicImagePosition, TopicPosition } from '../model/types';
 import { walkSheet } from '../model/traverse';
 import { fontStack } from '../theme/fonts';
 import { ViewerContext } from './viewer-context';
@@ -65,7 +65,9 @@ export interface MindMapViewerProps {
   onCommitRelationshipTitle?(id: string, title: string | null, restoreFocus: boolean): void;
   onCancelEdit?(): void;
   onMoveTopics?(ids: string[], parentId: string, index?: number): void;
-  onDetachTopics?(ids: string[]): void;
+  onDetachTopics?(ids: string[], position?: TopicPosition): void;
+  onAddFloatingTopic?(position: TopicPosition): void;
+  onMoveFloatingTopics?(updates: { id: string; position: TopicPosition }[]): void;
   /** 当前被选中的图片所属主题 id（仅编辑态）。 */
   selectedImageId?: string | null;
   onSelectImage?(id: string | null): void;
@@ -102,6 +104,8 @@ export function MindMapViewer({
   onCancelEdit,
   onMoveTopics,
   onDetachTopics,
+  onAddFloatingTopic,
+  onMoveFloatingTopics,
   selectedImageId = null,
   onSelectImage,
   onPreviewImage,
@@ -320,8 +324,18 @@ export function MindMapViewer({
   );
 
   const detachTopics = useCallback(
-    (ids: string[]) => onDetachTopics?.(ids),
+    (ids: string[], position?: TopicPosition) => onDetachTopics?.(ids, position),
     [onDetachTopics],
+  );
+
+  const addFloatingTopic = useCallback(
+    (position: TopicPosition) => { if (!readOnly) onAddFloatingTopic?.(position); },
+    [readOnly, onAddFloatingTopic],
+  );
+
+  const moveFloatingTopics = useCallback(
+    (updates: { id: string; position: TopicPosition }[]) => { if (!readOnly) onMoveFloatingTopics?.(updates); },
+    [readOnly, onMoveFloatingTopics],
   );
 
   const selectImage = useCallback(
@@ -399,6 +413,8 @@ export function MindMapViewer({
       beginRelationshipEdit,
       moveTopics,
       detachTopics,
+      addFloatingTopic,
+      moveFloatingTopics,
       selectedImageId: readOnly ? null : selectedImageId,
       selectImage,
       previewImage,
@@ -431,6 +447,8 @@ export function MindMapViewer({
       beginRelationshipEdit,
       moveTopics,
       detachTopics,
+      addFloatingTopic,
+      moveFloatingTopics,
       selectedImageId,
       selectImage,
       previewImage,

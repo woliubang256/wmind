@@ -203,6 +203,11 @@ function convertTopic(raw: unknown, ctx: ImportContext, state: SheetState, float
     topic.markers.push(mapped);
   }
 
+  if (isRecord(node.position) && typeof node.position.x === 'number' && Number.isFinite(node.position.x)
+    && typeof node.position.y === 'number' && Number.isFinite(node.position.y)) {
+    topic.position = { x: node.position.x, y: node.position.y };
+  }
+
   // 图片：把 `resources/` 里对应的字节攒起来，`src` 先写原引用作占位符。
   // 上传是异步的，解析是同步的——两者之间由 `finalize.ts` 接起来。
   if (isRecord(node.image)) {

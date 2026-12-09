@@ -244,6 +244,10 @@ function topicToXmind(topic: Topic, maps: TopicMaps): Record<string, unknown> {
     node.markers = topic.markers.map((marker) => ({ markerId: marker.markerId }));
   }
 
+  if (topic.position) {
+    node.position = { x: round2(topic.position.x), y: round2(topic.position.y) };
+  }
+
   if (topic.image !== null && topic.image.src !== '') {
     const ref = claimResource(topic.image.src, maps.images, maps.bag);
     if (ref !== null) {

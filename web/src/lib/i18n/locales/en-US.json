@@ -168,6 +168,7 @@
     "undo": "Undo",
     "redo": "Redo",
     "addChild": "Add subtopic",
+    "floatingTopicDefault": "Floating topic",
     "delete": "Delete selection",
     "collapse": "Collapse / expand",
     "zoomOut": "Zoom out",

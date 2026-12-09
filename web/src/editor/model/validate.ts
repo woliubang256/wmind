@@ -276,6 +276,11 @@ function parseTopic(
 
   const notes = isRecord(input.notes) ? input.notes : {};
   const image = isRecord(input.image) ? input.image : null;
+  const rawPos = isRecord(input.position) ? input.position : null;
+  const position = rawPos && typeof rawPos.x === 'number' && Number.isFinite(rawPos.x)
+    && typeof rawPos.y === 'number' && Number.isFinite(rawPos.y)
+    ? { x: clamp(rawPos.x, -100_000, 100_000), y: clamp(rawPos.y, -100_000, 100_000) }
+    : undefined;
   const children = isRecord(input.children) ? input.children : {};
 
   const topic: Topic = {
@@ -304,6 +309,7 @@ function parseTopic(
             : { position: pickEnum(image.position, IMAGE_POSITIONS, 'bottom', `${path}.image.position`, warnings) }),
         }
       : null,
+    ...(position ? { position } : {}),
     ...(parseTopicContent(input.content) ? { content: parseTopicContent(input.content) } : {}),
     children: { attached: [], detached: [] },
     summaries: [],
