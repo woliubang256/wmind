@@ -83,9 +83,33 @@ export interface MapCardProps {
    * 徽标只会制造疑问。
    */
   badge?: ReactNode;
+  /** 搜索关键词：用于高亮展示后端返回的内容匹配片段。 */
+  highlightKeyword?: string;
 }
 
-export function MapCard({ map, actions, busy = false, meta, href, badge, onContextMenu }: MapCardProps) {
+function HighlightedSnippet({ text, keyword }: { text: string; keyword?: string }) {
+  const trimmed = keyword?.trim() ?? '';
+  if (!trimmed) return <>{text}</>;
+  const lower = text.toLowerCase();
+  const target = trimmed.toLowerCase();
+  const parts: ReactNode[] = [];
+  let cursor = 0;
+  let index = lower.indexOf(target, cursor);
+  while (index !== -1) {
+    if (index > cursor) parts.push(text.slice(cursor, index));
+    parts.push(
+      <mark key={index} className="rounded-sm bg-amber-200/80 px-0.5 text-foreground dark:bg-amber-400/30">
+        {text.slice(index, index + trimmed.length)}
+      </mark>,
+    );
+    cursor = index + trimmed.length;
+    index = lower.indexOf(target, cursor);
+  }
+  if (cursor < text.length) parts.push(text.slice(cursor));
+  return <>{parts}</>;
+}
+
+export function MapCard({ map, actions, busy = false, meta, href, badge, highlightKeyword, onContextMenu }: MapCardProps) {
   const { t } = useTranslation();
   const target = href === undefined ? `/maps/${map.uid}` : href;
 
@@ -119,6 +143,11 @@ export function MapCard({ map, actions, busy = false, meta, href, badge, onConte
         <h3 className="truncate text-sm font-medium" title={map.title}>
           {map.title}
         </h3>
+        {map.matchSnippet ? (
+          <p className="mt-1 truncate text-xs text-muted-foreground" title={map.matchSnippet}>
+            <HighlightedSnippet text={map.matchSnippet} keyword={highlightKeyword} />
+          </p>
+        ) : null}
         <p className="mt-1 truncate text-xs text-muted-foreground">
           {meta ?? t('maps.updatedAt', { time: formatRelative(map.updatedAt) })}
           <span aria-hidden="true"> · </span>

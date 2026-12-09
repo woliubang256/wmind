@@ -21,7 +21,7 @@ import { Icon, type IconName } from '@/components/ui/icon';
 import { cn } from '@/lib/utils';
 import { alignLayoutToAnchor, layoutMindmap, type ImageResizeDraft } from '../layout/mindmap';
 import { NODE_METRICS } from '../layout/constants';
-import { layoutAnnotations } from '../layout/annotations';
+import { layoutAnnotations, type AnnotationLayout } from '../layout/annotations';
 import type { LayoutResult, NodeBox, Rect } from '../layout/types';
 import type { ComputedStyle, Sheet, Theme, RelationshipRouting, TopicImagePosition, TopicPosition } from '../model/types';
 import { walkSheet } from '../model/traverse';
@@ -75,6 +75,9 @@ export interface MindMapViewerProps {
   onUpdateImage?(id: string, patch: { position?: TopicImagePosition; width?: number; height?: number }): void;
   onReplaceImage?(id: string): void;
   onRemoveImage?(id: string): void;
+  /** 画布搜索命中 id 集合与当前聚焦 id（纯临时高亮层，不进文档与导出）。 */
+  searchMatchIds?: ReadonlySet<string>;
+  activeSearchMatchId?: string | null;
   /** 受控视口。传了它就由外部持有，内部不再维护状态。 */
   viewport?: Viewport;
   initialViewport?: Viewport;
@@ -112,6 +115,8 @@ export function MindMapViewer({
   onUpdateImage,
   onReplaceImage,
   onRemoveImage,
+  searchMatchIds,
+  activeSearchMatchId = null,
   viewport: controlledViewport,
   initialViewport,
   onViewportChange,
@@ -506,11 +511,16 @@ export function MindMapViewer({
     裁掉就再没有任何痕迹。
   */
   const keep = useMemo<ReadonlySet<string>>(() => {
-    if (selection.size === 0 && editingId === null) return EMPTY_SELECTION;
+    if (selection.size === 0 && editingId === null && (!searchMatchIds || searchMatchIds.size === 0)) {
+      return EMPTY_SELECTION;
+    }
     const set = new Set(selection);
     if (editingId !== null) set.add(editingId);
+    if (searchMatchIds) {
+      for (const id of searchMatchIds) set.add(id);
+    }
     return set;
-  }, [selection, editingId]);
+  }, [selection, editingId, searchMatchIds]);
 
   const contentLabels = useMemo(() => ({ todo: t('editor.content.todo'), note: t('editor.content.note'), link: t('editor.content.link'), more: t('editor.content.more') }), [t]);
   // 编辑树已有独立键盘导航；只读宿主必须真正接上插件与回调才生成可聚焦按钮。
@@ -566,6 +576,15 @@ export function MindMapViewer({
               cullRect={cullRect}
               keep={keep}
             />
+
+            {searchMatchIds && searchMatchIds.size > 0 ? (
+              <SearchHighlightsLayer
+                layout={layout}
+                annotations={annotations}
+                matchIds={searchMatchIds}
+                activeId={activeSearchMatchId}
+              />
+            ) : null}
 
             <g className="layer-overlay">
               {(plugins ?? []).map((plugin) =>
@@ -623,6 +642,70 @@ export function MindMapViewer({
         ) : null}
       </div>
     </ViewerContext.Provider>
+  );
+}
+
+function SearchHighlightsLayer({
+  layout,
+  annotations,
+  matchIds,
+  activeId,
+}: {
+  layout: LayoutResult;
+  annotations: AnnotationLayout;
+  matchIds: ReadonlySet<string>;
+  activeId: string | null;
+}) {
+  const rects: { id: string; rect: Rect; active: boolean }[] = [];
+  for (const id of matchIds) {
+    const box = layout.boxes.get(id);
+    if (box) {
+      rects.push({
+        id,
+        rect: { x: box.x, y: box.y, width: box.width, height: box.outerHeight ?? box.height },
+        active: id === activeId,
+      });
+      continue;
+    }
+    const summary = annotations.summaries.find((item) => item.id === id);
+    if (summary) {
+      rects.push({ id, rect: summary.rect, active: id === activeId });
+      continue;
+    }
+    const boundary = annotations.boundaries.find((item) => item.id === id);
+    if (boundary) {
+      rects.push({ id, rect: boundary.rect, active: id === activeId });
+      continue;
+    }
+    const rel = annotations.relationships.find((item) => item.id === id);
+    if (rel) {
+      rects.push({
+        id,
+        rect: { x: rel.label.x - 60, y: rel.label.y - 14, width: 120, height: 28 },
+        active: id === activeId,
+      });
+    }
+  }
+  if (rects.length === 0) return null;
+  return (
+    <g className="layer-search-highlights" pointerEvents="none">
+      {rects.map(({ id, rect, active }) => (
+        <rect
+          key={id}
+          data-search-highlight={id}
+          data-search-active={active ? 'true' : undefined}
+          x={rect.x - 4}
+          y={rect.y - 4}
+          width={rect.width + 8}
+          height={rect.height + 8}
+          rx={Math.min(12, rect.height / 2) + 4}
+          fill={active ? '#F97316' : '#F59E0B'}
+          fillOpacity={active ? 0.22 : 0.14}
+          stroke={active ? '#EA580C' : '#F59E0B'}
+          strokeWidth={active ? 2.5 : 1.5}
+        />
+      ))}
+    </g>
   );
 }
 

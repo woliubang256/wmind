@@ -52,6 +52,7 @@ export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () 
         { keys: `${mod} + ↑ / ↓`, label: t('desktop.shortcuts.items.siblings') },
         { keys: `${mod} + 0`, label: t('desktop.shortcuts.items.zoomReset') },
         { keys: `${mod} + 1`, label: t('desktop.shortcuts.items.zoomFit') },
+        { keys: `${mod} + F`, label: t('desktop.shortcuts.items.searchCanvas') },
         { keys: t('desktop.shortcuts.keys.wheel'), label: t('desktop.shortcuts.items.zoom') },
         { keys: t('desktop.shortcuts.keys.spaceDrag'), label: t('desktop.shortcuts.items.pan') },
         { keys: 'Shift + Tab', label: t('desktop.shortcuts.items.blurCanvas') },

@@ -27,6 +27,8 @@ type Map struct {
 	ThumbnailURL string
 	NodeCount    int
 	SizeBytes    int64
+	// MatchSnippet 仅在关键词搜索命中导图内容时于内存中填充，不落库。
+	MatchSnippet string
 
 	// DeletedAt 非空即表示在回收站里。
 	DeletedAt *time.Time

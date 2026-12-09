@@ -21,6 +21,8 @@ export interface MapSummary {
   nodeCount: number;
   sizeBytes: number;
   version: number;
+  /** 仅当关键词搜索命中导图内容时返回可读上下文片段。 */
+  matchSnippet?: string;
   deleted: boolean;
   deletedAt?: string;
   /** Calculated by the server using the current global retention policy. */

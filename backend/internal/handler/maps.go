@@ -40,6 +40,7 @@ type mapSummaryDTO struct {
 	// 同步客户端用它判断「版本号不同但内容一样」，从而避免无意义的冲突提示。
 	// 列表里给摘要不读第二遍数据库：document 本来就在这一行里。
 	DocumentHash string  `json:"documentHash"`
+	MatchSnippet string  `json:"matchSnippet,omitempty"`
 	Deleted      bool    `json:"deleted"`
 	DeletedAt    *string `json:"deletedAt,omitempty"`
 	ExpiresAt    *string `json:"expiresAt,omitempty"`
@@ -78,6 +79,7 @@ func toMapSummaryDTO(m *domain.Map) mapSummaryDTO {
 		SizeBytes:    m.SizeBytes,
 		Version:      m.Version,
 		DocumentHash: service.DocumentHash(m.Document),
+		MatchSnippet: m.MatchSnippet,
 		Deleted:      m.IsTrashed(),
 		DeletedAt:    formatMapDeletionTime(m.DeletedAt),
 		CreatedAt:    formatTime(m.CreatedAt),

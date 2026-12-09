@@ -357,6 +357,8 @@ export function RecentPage() {
                 key={map.uid}
                 map={map}
                 busy={busy}
+                href={search ? `/maps/${map.uid}?find=${encodeURIComponent(search)}` : undefined}
+                highlightKeyword={search}
                 badge={labelKey ? <SourceBadge kind={labelKey} /> : undefined}
                 onContextMenu={desktop && source?.sourceExists ? (event) => {
                   event.preventDefault();

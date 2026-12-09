@@ -66,6 +66,7 @@ export type EditorAction =
   | 'style.cycle-fill'
   | 'view.reset'
   | 'view.fit'
+  | 'view.search'
   | 'doc.save';
 
 /** 只取用得到的字段，测试里构造对象更方便。 */
@@ -134,6 +135,8 @@ export function resolveKey(event: KeyLike): EditorAction | null {
         return 'topic.toggle-collapse';
       case 's':
         return 'doc.save';
+      case 'f':
+        return shift ? null : 'view.search';
       case '0':
         return 'view.reset';
       case '1':

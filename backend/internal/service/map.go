@@ -202,25 +202,33 @@ func (s *MapService) List(ctx context.Context, ownerID int64, keyword string, so
 		return maps, total, nil
 	}
 
-	pattern := "%" + escapeLike(keyword) + "%"
-	maps, err := s.maps.SearchByTitle(ctx, ownerID, pattern, sort, p)
+	all, err := s.maps.ListAllIncludingDeleted(ctx, ownerID)
 	if err != nil {
 		return nil, 0, mapMapError(err)
 	}
-	total, err := s.maps.CountByTitle(ctx, ownerID, pattern)
-	if err != nil {
-		return nil, 0, mapMapError(err)
+	matched := make([]*domain.Map, 0)
+	for _, item := range all {
+		if item.IsTrashed() {
+			continue
+		}
+		ok, snippet := matchMap(item, keyword)
+		if !ok {
+			continue
+		}
+		copied := *item
+		copied.MatchSnippet = snippet
+		matched = append(matched, &copied)
 	}
-	return maps, total, nil
-}
-
-// escapeLike 转义 LIKE 的通配符。
-//
-// 不转义的话，用户搜 "100%" 会匹配到所有标题以 100 开头的内容——
-// 看起来像搜索坏了，其实是 % 被当成了通配符。
-func escapeLike(input string) string {
-	replacer := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-	return replacer.Replace(input)
+	sortMaps(matched, sort)
+	total := int64(len(matched))
+	if p.Offset >= len(matched) {
+		return []*domain.Map{}, total, nil
+	}
+	end := p.Offset + p.Limit
+	if end > len(matched) {
+		end = len(matched)
+	}
+	return matched[p.Offset:end], total, nil
 }
 
 // Create 新建导图。

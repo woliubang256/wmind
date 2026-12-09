@@ -582,3 +582,26 @@ func TestMapThumbnailRoundTrip(t *testing.T) {
 		t.Fatalf("清除后缩略图 = %q; 期望空串", got)
 	}
 }
+
+func TestMapListSearchMatchesContent(t *testing.T) {
+	s := newAuthTestServer(t)
+	token := s.registerUser("alice")
+
+	uid := s.createMap(token, "年度复盘", "核心架构重构方案", "容量压测结论")
+	_ = s.createMap(token, "日常清单", "买菜", "运动")
+
+	status, body := s.do(http.MethodGet, "/api/v1/maps?q=重构方案", token, nil)
+	if status != http.StatusOK {
+		t.Fatalf("内容搜索 = %d %#v", status, body.Error)
+	}
+	if len(body.Items) != 1 || body.Pagination == nil || body.Pagination.Total != 1 {
+		t.Fatalf("命中条数 = %d（total %#v），期望 1", len(body.Items), body.Pagination)
+	}
+	first := body.Items[0]
+	if first["uid"] != uid {
+		t.Fatalf("命中 uid = %v，期望 %s", first["uid"], uid)
+	}
+	if snippet, _ := first["matchSnippet"].(string); snippet == "" {
+		t.Fatalf("内容命中应返回 matchSnippet，实际为空: %#v", first)
+	}
+}

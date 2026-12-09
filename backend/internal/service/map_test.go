@@ -156,6 +156,18 @@ func (r *fakeMapRepo) SearchByTitle(_ context.Context, ownerID int64, pattern st
 	return out, nil
 }
 
+func (r *fakeMapRepo) ListAllIncludingDeleted(_ context.Context, ownerID int64) ([]*domain.Map, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]*domain.Map, 0)
+	for _, row := range r.rows {
+		if row.OwnerID == ownerID {
+			out = append(out, r.clone(row))
+		}
+	}
+	return out, nil
+}
+
 func (r *fakeMapRepo) CountByTitle(_ context.Context, _ int64, _ string) (int64, error) {
 	return 0, nil
 }
@@ -428,14 +440,101 @@ func TestDuplicateAppendsSuffixAndClampsTitle(t *testing.T) {
 	}
 }
 
-func TestListEscapesLikeWildcards(t *testing.T) {
-	svc, repo := newMapService(t, nil)
-	if _, _, err := svc.List(context.Background(), 1, "100%_a\\b", domain.MapSortUpdated, 1, 20); err != nil {
-		t.Fatalf("List: %v", err)
+func TestListSearchMatchesTitleAndContentLiterally(t *testing.T) {
+	svc, _ := newMapService(t, nil)
+	ctx := context.Background()
+
+	richDoc, err := json.Marshal(map[string]any{
+		"format": "wmind", "formatVersion": "1.0", "id": "doc-rich", "title": "架构纪要",
+		"sheets": []any{map[string]any{
+			"id": "sh-1", "title": "主画布",
+			"rootTopic": map[string]any{
+				"id": "root", "title": "架构纪要",
+				"style": map[string]any{"fontFamily": "sans", "shape": "rounded-rect"},
+				"children": map[string]any{"attached": []any{
+					map[string]any{
+						"id": "n1", "title": "灰度发布 Checklist",
+						"labels": []string{"P0紧急"},
+						"notes":  map[string]any{"plain": "完成率 100%_a\\b 校验", "html": ""},
+						"content": map[string]any{
+							"attachments": []any{map[string]any{"id": "f1", "name": "a.bin", "data": "SElEREVOX0JBU0U2NA==", "bytes": 12, "kind": "file"}},
+						},
+					},
+				}},
+			},
+			"floatingTopics": []any{
+				map[string]any{"id": "fl1", "title": "独立自由主题备忘"},
+			},
+			"summaries": []any{
+				map[string]any{"id": "s1", "topicId": "root", "range": []string{"n1"}, "title": "阶段汇总"},
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
 	}
-	want := `%100\%\_a\\b%`
-	if repo.lastPattern != want {
-		t.Errorf("LIKE 模式 = %q，期望 %q", repo.lastPattern, want)
+	other, err := svc.Create(ctx, 1, CreateMapInput{Title: "普通笔记", Document: validDoc(t, "普通笔记")})
+	if err != nil {
+		t.Fatalf("Create other: %v", err)
+	}
+	rich, err := svc.Create(ctx, 1, CreateMapInput{Title: "架构纪要", Document: richDoc})
+	if err != nil {
+		t.Fatalf("Create rich: %v", err)
+	}
+	// 回收站中的导图不应出现在搜索结果中
+	trashed, err := svc.Create(ctx, 1, CreateMapInput{Title: "灰度废弃", Document: validDoc(t, "灰度废弃")})
+	if err != nil {
+		t.Fatalf("Create trashed: %v", err)
+	}
+	if err := svc.Delete(ctx, trashed.UID, 1); err != nil {
+		t.Fatalf("Delete trashed: %v", err)
+	}
+	// 其他用户的导图不可被搜到
+	if _, err := svc.Create(ctx, 2, CreateMapInput{Title: "别人家的灰度", Document: validDoc(t, "别人家的灰度")}); err != nil {
+		t.Fatalf("Create user2: %v", err)
+	}
+
+	// 1. 节点标题命中（大小写不敏感）且返回匹配片段
+	items, total, err := svc.List(ctx, 1, "checklist", domain.MapSortUpdated, 1, 20)
+	if err != nil || total != 1 || len(items) != 1 || items[0].UID != rich.UID {
+		t.Fatalf("节点标题搜索 = (%d, %d, %v)", len(items), total, err)
+	}
+	if !strings.Contains(items[0].MatchSnippet, "Checklist") {
+		t.Errorf("MatchSnippet = %q，期望包含 Checklist", items[0].MatchSnippet)
+	}
+
+	// 2. 特殊字符字面匹配，不把 % / _ 当通配符
+	items, total, err = svc.List(ctx, 1, "100%_a\\b", domain.MapSortUpdated, 1, 20)
+	if err != nil || total != 1 || items[0].UID != rich.UID {
+		t.Fatalf("特殊字符备注搜索 = (%d, %d, %v)", len(items), total, err)
+	}
+	if items, total, err := svc.List(ctx, 1, "100%", domain.MapSortUpdated, 1, 20); err != nil || total != 1 || items[0].UID != rich.UID {
+		t.Fatalf("字面百分号搜索 = (%d, %d, %v)", len(items), total, err)
+	}
+
+	// 3. 标签、自由主题、概要均可命中
+	for _, kw := range []string{"P0紧急", "独立自由主题", "阶段汇总"} {
+		got, count, err := svc.List(ctx, 1, kw, domain.MapSortUpdated, 1, 20)
+		if err != nil || count != 1 || got[0].UID != rich.UID {
+			t.Errorf("关键词 %q 期望命中 rich，实际 (%d, %d, %v)", kw, len(got), count, err)
+		}
+	}
+
+	// 4. 不误匹配 JSON 键名、样式枚举或附件 base64 数据
+	for _, noise := range []string{"fontFamily", "rounded-rect", "SElEREVOX0JBU0U2NA"} {
+		got, count, err := svc.List(ctx, 1, noise, domain.MapSortUpdated, 1, 20)
+		if err != nil || count != 0 || len(got) != 0 {
+			t.Errorf("噪音词 %q 不应命中，实际 count=%d", noise, count)
+		}
+	}
+
+	// 5. 标题命中且未在子内容重复出现时，仍命中导图且不重复显示同标题片段
+	items, total, err = svc.List(ctx, 1, "普通笔记", domain.MapSortUpdated, 1, 20)
+	if err != nil || total != 1 || items[0].UID != other.UID {
+		t.Fatalf("标题搜索 = (%d, %d, %v)", len(items), total, err)
+	}
+	if items[0].MatchSnippet != "" {
+		t.Errorf("仅标题命中时 MatchSnippet 应为空，实际 %q", items[0].MatchSnippet)
 	}
 }
 

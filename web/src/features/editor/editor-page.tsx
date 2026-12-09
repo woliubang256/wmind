@@ -22,7 +22,7 @@
 
 import { Suspense, lazy, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { LoadingState } from '@/components/ui/loading-state';
-import { Link, useParams } from 'react-router';
+import { Link, useParams, useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
@@ -38,6 +38,7 @@ import { Icon } from '@/components/ui/icon';
 import { ImageLightbox } from '@/components/ui/image-lightbox';
 import { Select } from '@/components/ui/select';
 import { collectSummaries, countSheetNodes, findTopic, findTopicInSheet, sheetById } from '@/editor/model/traverse';
+import { findInitialMatchSheetId, searchSheet, type SheetSearchMatch } from '@/editor/model/search';
 import { newSheetId } from '@/editor/model/ids';
 import { parseDocument } from '@/editor/model/validate';
 import { createEditorStore } from '@/editor/store/editor-store';
@@ -76,6 +77,7 @@ import {
   moveTopicsCommand,
   removeTopicsCommand,
   renameTopicCommand,
+  setCollapsedCommand,
   toggleCollapseCommand,
 } from '@/editor/commands/topic';
 import { changeStructureCommand, changeTitleCommand } from '@/editor/commands/document';
@@ -101,6 +103,7 @@ import {
 } from '@/editor/commands/sheet';
 import { SheetTabs } from './sheet-tabs';
 import { CanvasScrollbars } from './canvas-scrollbars';
+import { CanvasSearchBar } from './canvas-search-bar';
 import { centeredViewport } from './canvas-navigation';
 import { useCanvasViewport } from './use-canvas-viewport';
 import { downloadBlob } from '@/editor/export/download';
@@ -292,9 +295,17 @@ function Workspace({ uid, enabled, initialDraft, initialThumbnailUrl }: Workspac
   const version = useEditor((state) => state.version);
   const documentLoadGeneration = useEditor((state) => state.documentLoadGeneration);
 
+  const [searchParams, setSearchParams] = useSearchParams();
   const [contentPopover, setContentPopover] = useState<{ topicId: string; sheetId: string; anchor: Element } | null>(null);
   const [selectedImageId, setSelectedImageId] = useState<string | null>(null);
   const [lightbox, setLightbox] = useState<{ src: string; title: string } | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchIndex, setSearchIndex] = useState(0);
+  const [searchFocusTick, setSearchFocusTick] = useState(0);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingSearchFocusRef = useRef<{ sheetId: string; match: SheetSearchMatch } | null>(null);
+  const initialFindHandledRef = useRef<string | null>(null);
   const [preview, setPreview] = useState(false);
   /** 画布 / 大纲两种视图。大纲是同一份文档的另一种投影，切换不丢任何东西。 */
   const [view, setView] = useState<'canvas' | 'outline'>('canvas');
@@ -493,10 +504,15 @@ function Workspace({ uid, enabled, initialDraft, initialThumbnailUrl }: Workspac
     setPanelTab('structure');
   }, [selection, store]);
 
-  const contentBounds = useMemo(() => {
-    const annotations = layoutAnnotations(sheet, layout, sheet.themeOverride ?? doc.theme);
-    return unionRect([layout.bounds, ...(annotations.bounds ? [annotations.bounds] : [])], 16)!;
-  }, [sheet, layout, doc.theme]);
+  const annotations = useMemo(
+    () => layoutAnnotations(sheet, layout, sheet.themeOverride ?? doc.theme),
+    [sheet, layout, doc.theme],
+  );
+
+  const contentBounds = useMemo(
+    () => unionRect([layout.bounds, ...(annotations.bounds ? [annotations.bounds] : [])], 16)!,
+    [layout.bounds, annotations.bounds],
+  );
 
   const { viewport, setViewport, fit } = useCanvasViewport({
     canvasRef, sheetId, bounds: contentBounds, savedView: doc.viewState?.sheets[sheetId],
@@ -679,11 +695,159 @@ function Workspace({ uid, enabled, initialDraft, initialThumbnailUrl }: Workspac
     }
   }, [activeAnnotation, selectedImageId, removeTopicImage, store]);
 
+  const searchMatches = useMemo(
+    () => (searchOpen ? searchSheet(sheet, searchQuery) : []),
+    [searchOpen, sheet, searchQuery],
+  );
+  const activeSearchIndex = searchMatches.length > 0 ? ((searchIndex % searchMatches.length) + searchMatches.length) % searchMatches.length : 0;
+  const activeSearchMatch = searchMatches[activeSearchIndex] ?? null;
+  const searchMatchIds = useMemo(
+    () => (searchMatches.length > 0 ? new Set(searchMatches.map((item) => item.id)) : undefined),
+    [searchMatches],
+  );
+
+  const focusSearchMatch = useCallback(
+    (match: SheetSearchMatch) => {
+      const state = store.getState();
+      const currentSheet = sheetById(state.doc, state.sheetId);
+      if (match.kind === 'topic' && !preview) {
+        for (const ancestorId of match.ancestorIds) {
+          const found = findTopicInSheet(currentSheet, ancestorId);
+          if (found?.topic.collapsed) {
+            store.getState().dispatch(setCollapsedCommand(ancestorId, false));
+          }
+        }
+      }
+      if (!preview) {
+        setSelectedImageId(null);
+        if (match.kind === 'topic') {
+          store.getState().select([match.id]);
+          setActiveAnnotation(null);
+        } else if (match.kind === 'summary') {
+          store.getState().select([match.id]);
+          setActiveAnnotation({ kind: 'summary', id: match.id });
+        } else {
+          store.getState().select([]);
+          setActiveAnnotation({ kind: match.kind, id: match.id });
+        }
+      }
+      pendingSearchFocusRef.current = { sheetId: match.sheetId, match };
+      setSearchFocusTick((tick) => tick + 1);
+    },
+    [preview, store],
+  );
+
+  useEffect(() => {
+    const pending = pendingSearchFocusRef.current;
+    if (!pending || !fonts.ready || view !== 'canvas') return;
+    if (pending.sheetId !== sheet.id) return;
+    const element = canvasRef.current;
+    if (!element) return;
+
+    const { match } = pending;
+    let targetRect = match.kind === 'topic'
+      ? layout.boxes.get(match.id)
+      : match.kind === 'summary'
+        ? annotations.summaries.find((item) => item.id === match.id)?.rect
+        : match.kind === 'boundary'
+          ? annotations.boundaries.find((item) => item.id === match.id)?.rect
+          : (() => {
+              const rel = annotations.relationships.find((item) => item.id === match.id);
+              return rel ? { x: rel.label.x - 40, y: rel.label.y - 14, width: 80, height: 28 } : undefined;
+            })();
+
+    // 只读预览态无法修改文档展开折叠分支，退回到最近的可见祖先。
+    if (!targetRect && match.kind === 'topic' && preview) {
+      for (let i = match.ancestorIds.length - 1; i >= 0; i -= 1) {
+        const box = layout.boxes.get(match.ancestorIds[i]!);
+        if (box) {
+          targetRect = box;
+          break;
+        }
+      }
+    }
+    if (!targetRect) return;
+    pendingSearchFocusRef.current = null;
+    const rect = element.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return;
+    setViewport((prev) => centeredViewport(prev, targetRect!, rect));
+  }, [searchFocusTick, layout, annotations, fonts.ready, view, sheet.id, preview, setViewport]);
+
+  const openSearch = useCallback(() => {
+    setView('canvas');
+    setSearchOpen(true);
+    requestAnimationFrame(() => {
+      searchInputRef.current?.focus({ preventScroll: true });
+      searchInputRef.current?.select();
+    });
+  }, []);
+
+  const closeSearch = useCallback(() => {
+    setSearchOpen(false);
+    pendingSearchFocusRef.current = null;
+    requestAnimationFrame(() => canvasRef.current?.focus({ preventScroll: true }));
+  }, []);
+
+  const handleSearchQueryChange = useCallback((next: string) => {
+    setSearchQuery(next);
+    setSearchIndex(0);
+    const matches = searchSheet(sheet, next);
+    if (matches[0]) focusSearchMatch(matches[0]);
+  }, [sheet, focusSearchMatch]);
+
+  const stepSearch = useCallback((delta: number) => {
+    if (searchMatches.length === 0) return;
+    const nextIndex = (activeSearchIndex + delta + searchMatches.length) % searchMatches.length;
+    setSearchIndex(nextIndex);
+    const target = searchMatches[nextIndex];
+    if (target) focusSearchMatch(target);
+  }, [searchMatches, activeSearchIndex, focusSearchMatch]);
+
+  // 切到大纲视图时自动关闭画布搜索条。
+  useEffect(() => {
+    if (view !== 'canvas' && searchOpen) setSearchOpen(false);
+  }, [view, searchOpen]);
+
+  // 从首页搜索卡片跳转过来时（?find=xxx），自动打开查找条并定位到首个命中画布与节点。
+  useEffect(() => {
+    const initialFind = searchParams.get('find')?.trim() ?? '';
+    if (!initialFind || !fonts.ready || initialFindHandledRef.current === `${uid}:${initialFind}`) return;
+    initialFindHandledRef.current = `${uid}:${initialFind}`;
+    const targetSheetId = findInitialMatchSheetId(doc, sheetId, initialFind);
+    const resolvedSheetId = targetSheetId ?? sheetId;
+    if (resolvedSheetId !== sheetId) store.getState().setSheet(resolvedSheetId);
+    const targetSheet = sheetById(doc, resolvedSheetId);
+    const matches = searchSheet(targetSheet, initialFind);
+    setView('canvas');
+    setSearchOpen(true);
+    setSearchQuery(initialFind);
+    setSearchIndex(0);
+    if (matches[0]) focusSearchMatch(matches[0]);
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete('find');
+    setSearchParams(nextParams, { replace: true });
+  }, [searchParams, setSearchParams, fonts.ready, uid, doc, sheetId, store, focusSearchMatch]);
+
+  // 编辑器工作区内按 Ctrl/⌘ + F 直接呼出或重新聚焦画布悬浮查找条（含预览态）。
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.altKey || event.shiftKey) return;
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'f') return;
+      if (editingId !== null || insertState !== null || exportOpen || shareOpen || saveTemplateOpen || lightbox !== null) return;
+      event.preventDefault();
+      event.stopPropagation();
+      openSearch();
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [editingId, insertState, exportOpen, shareOpen, saveTemplateOpen, lightbox, openSearch]);
+
   const actions = useEditorActions({
     layout,
     sheet,
     onFit: fit,
     onResetZoom: resetZoom,
+    onSearch: openSearch,
     onSave: save,
     onDeleteSelection: deleteSelection,
     onClearSelection: () => {
@@ -1100,6 +1264,16 @@ function Workspace({ uid, enabled, initialDraft, initialThumbnailUrl }: Workspac
               <ToolbarButton variant="ghost" size="icon" aria-label={t('editor.fit')} shortcut="⌘ / Ctrl + 1" onClick={fit}>
                 <Icon name="maximize" className="size-4" />
               </ToolbarButton>
+              <ToolbarButton
+                variant={searchOpen ? 'secondary' : 'ghost'}
+                size="icon"
+                aria-label={t('editor.search.action')}
+                aria-pressed={searchOpen}
+                shortcut="⌘ / Ctrl + F"
+                onClick={() => (searchOpen ? closeSearch() : openSearch())}
+              >
+                <Icon name="search" className="size-4" />
+              </ToolbarButton>
             </div>
 
             {/*
@@ -1308,8 +1482,23 @@ function Workspace({ uid, enabled, initialDraft, initialThumbnailUrl }: Workspac
                 onUpdateImage={updateTopicImage}
                 onReplaceImage={(id) => openInsert('image', [id])}
                 onRemoveImage={removeTopicImage}
+                searchMatchIds={searchMatchIds}
+                activeSearchMatchId={activeSearchMatch?.id ?? null}
               />
               </div>
+              {searchOpen ? (
+                <CanvasSearchBar
+                  query={searchQuery}
+                  onQueryChange={handleSearchQueryChange}
+                  matchCount={searchMatches.length}
+                  activeIndex={activeSearchIndex}
+                  onNext={() => stepSearch(1)}
+                  onPrev={() => stepSearch(-1)}
+                  onClose={closeSearch}
+                  inputRef={searchInputRef}
+                  className={!preview && !panelOpen && !zen ? 'right-11 top-2' : 'right-3 top-3'}
+                />
+              ) : null}
               <CanvasScrollbars canvasRef={canvasRef} bounds={contentBounds} viewport={viewport} onChange={setViewport} />
             </div>
 

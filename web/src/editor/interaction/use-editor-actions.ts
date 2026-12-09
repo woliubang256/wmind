@@ -35,6 +35,8 @@ export interface EditorActionDeps {
   onResetZoom?(): void;
   /** 缩放到适应（Ctrl+1）。 */
   onFit?(): void;
+  /** 搜索当前画布（Ctrl/⌘ + F）。 */
+  onSearch?(): void;
   /** 立即保存（Ctrl+S）。M2.6 接入自动保存后换成真正的 flush。 */
   onSave?(): void;
   onDeleteSelection?(): void;
@@ -46,6 +48,7 @@ export function useEditorActions({
   sheet,
   onResetZoom,
   onFit,
+  onSearch,
   onSave,
   onDeleteSelection,
   onClearSelection,
@@ -181,7 +184,8 @@ export function useEditorActions({
 
       'view.reset': () => onResetZoom?.(),
       'view.fit': () => onFit?.(),
+      'view.search': () => onSearch?.(),
       'doc.save': () => onSave?.(),
     };
-  }, [store, sheet, layout, activeId, selectedTopics, styleTargets, computedStyle, onResetZoom, onFit, onSave, onDeleteSelection, onClearSelection]);
+  }, [store, sheet, layout, activeId, selectedTopics, styleTargets, computedStyle, onResetZoom, onFit, onSearch, onSave, onDeleteSelection, onClearSelection]);
 }
