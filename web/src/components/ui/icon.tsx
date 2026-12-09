@@ -30,6 +30,7 @@ export type IconName =
   | 'chevron-left'
   | 'chevron-right'
   | 'chevron-down'
+  | 'chevron-up'
   | 'undo'
   | 'redo'
   | 'zoom-in'
@@ -63,7 +64,11 @@ export type IconName =
   | 'shapes'
   | 'sigma'
   | 'file'
-  | 'folder';
+  | 'folder'
+  | 'image-top'
+  | 'image-bottom'
+  | 'image-left'
+  | 'image-right';
 
 const paths: Record<IconName, ReactNode> = {
   'topic-child': <><rect x="3" y="3" width="8" height="6" rx="1.5"/><path d="M7 9v8h6"/><rect x="13" y="13" width="8" height="8" rx="1.5"/><path d="M17 15v4m-2-2h4"/></>,
@@ -81,6 +86,11 @@ const paths: Record<IconName, ReactNode> = {
   sigma: <><path d="M19 4H5l7 8-7 8h14"/></>,
   file: <><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8m-8 4h6"/></>,
   folder: <><path d="M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M3 8h18"/></>,
+  // 图片位于文字顶部 / 底部 / 左侧 / 右侧（参考知犀图片工具栏图标样式）
+  'image-top': <><rect x="5" y="4" width="14" height="9" rx="1.5"/><path d="M5 17h14M7 20h10"/></>,
+  'image-bottom': <><path d="M5 4h14M7 7h10"/><rect x="5" y="11" width="14" height="9" rx="1.5"/></>,
+  'image-left': <><rect x="4" y="5" width="9" height="14" rx="1.5"/><path d="M17 7v10M20 9v6"/></>,
+  'image-right': <><path d="M4 9v6M7 7v10"/><rect x="11" y="5" width="9" height="14" rx="1.5"/></>,
   flag: <><path d="M5 21V3"/><path d="M5 3h14l-3 5 3 5H5"/></>,
   'arrow-right': <><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></>,
   clock: <><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></>,
@@ -111,6 +121,7 @@ const paths: Record<IconName, ReactNode> = {
   'chevron-left': <><path d="m15 18-6-6 6-6"/></>,
   'chevron-right': <><path d="m9 18 6-6-6-6"/></>,
   'chevron-down': <><path d="m6 9 6 6 6-6"/></>,
+  'chevron-up': <><path d="m18 15-6-6-6 6"/></>,
   undo: <><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H8"/></>,
   redo: <><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H16"/></>,
   'zoom-in': <><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/><path d="M11 8v6"/><path d="M8 11h6"/></>,

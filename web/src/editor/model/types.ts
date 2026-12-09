@@ -121,10 +121,14 @@ export interface Marker {
   markerId: string;
 }
 
+export type TopicImagePosition = 'top' | 'bottom' | 'left' | 'right';
+
 export interface TopicImage {
   src: string;
   width: number;
   height: number;
+  /** 图片相对标题的位置；缺省为 bottom（兼容既有文档）。 */
+  position?: TopicImagePosition;
 }
 
 export interface TopicNotes {

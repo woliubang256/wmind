@@ -68,6 +68,7 @@ const BORDER_STYLES = ['solid', 'dash', 'dot', 'none'] as const;
 const FILL_PATTERNS = ['solid', 'none', 'gradient'] as const;
 const LINE_STYLES = ['straight', 'curve', 'elbow', 'none'] as const;
 const LINE_ENDS = ['none', 'arrow', 'dot'] as const;
+const IMAGE_POSITIONS = ['top', 'bottom', 'left', 'right'] as const;
 const TEXT_ALIGNS = ['left', 'center', 'right'] as const;
 const TEXT_DECORATIONS = ['none', 'underline', 'line-through'] as const;
 const FONT_STYLES = ['normal', 'italic'] as const;
@@ -298,6 +299,9 @@ function parseTopic(
           src: image.src,
           width: clamp(asFiniteNumber(image.width, 120), 1, 4000),
           height: clamp(asFiniteNumber(image.height, 80), 1, 4000),
+          ...(image.position === undefined || image.position === null || image.position === 'bottom'
+            ? {}
+            : { position: pickEnum(image.position, IMAGE_POSITIONS, 'bottom', `${path}.image.position`, warnings) }),
         }
       : null,
     ...(parseTopicContent(input.content) ? { content: parseTopicContent(input.content) } : {}),

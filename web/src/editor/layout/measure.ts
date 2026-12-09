@@ -354,6 +354,7 @@ export function imageDisplaySize(image: TopicImage): ImageSize {
     src: image.src,
     width: roundHalf(Math.max(IMAGE_METRICS.minSize, width)),
     height: roundHalf(Math.max(IMAGE_METRICS.minSize, height)),
+    ...(image.position && image.position !== 'bottom' ? { position: image.position } : {}),
   };
 }
 
@@ -377,19 +378,54 @@ export function measureTopic(
   style: ComputedStyle,
   impl: MeasureBackend = defaultBackend(),
   linkedTopicTitle?: string,
-  _options?: MeasureTopicOptions,
+  options?: MeasureTopicOptions,
 ): TopicSize {
-  const { paddingX, paddingY, minContentWidth, maxContentWidth, imageGap } = NODE_METRICS;
+  const { paddingX, paddingY, minContentWidth, maxContentWidth, imageGap, imageSideGap } = NODE_METRICS;
   const font = fontOf(style);
-  const available = style.autoWidth
+  const image = topic.image === null ? null : imageDisplaySize(topic.image);
+  const imagePosition = image?.position ?? 'bottom';
+  const sideBySide = image !== null && (imagePosition === 'left' || imagePosition === 'right');
+
+  const baseAvailable = style.autoWidth
     ? maxContentWidth
     : Math.max(1, style.width - paddingX * 2);
-
-  const details = measureDetails(topic, available, impl, linkedTopicTitle);
+  const details = measureDetails(topic, baseAvailable, impl, linkedTopicTitle);
   const controlsWidth = (details?.todo !== undefined ? DETAIL_CONTROL_SPACE : 0) + (details?.entry ? DETAIL_CONTROL_SPACE : 0);
+  const count = topic.markers.length;
+
+  // 纯图片模式：有图片、无文字、无主行控件/标记、且不处于文字编辑态。
+  // 去掉空标题占位行与 imageGap，四周保持均匀留白（paddingX），让图片在节点内居中。
+  const imageOnly = image !== null
+    && image.src !== ''
+    && !options?.forceTitleRow
+    && topic.title.trim() === ''
+    && count === 0
+    && controlsWidth === 0;
+
+  if (imageOnly) {
+    let width = style.autoWidth
+      ? image.width + paddingX * 2
+      : Math.max(style.width, image.width + paddingX * 2);
+    if (details) width = Math.max(width, details.width + paddingX * 2);
+    const height = image.height + paddingX * 2;
+    if (details) Object.assign(details, layoutLabelBadges(topic.labels, roundHalf(width), impl));
+    const bodyHeight = roundHalf(height + (details?.height ?? 0));
+    return {
+      width: roundHalf(width),
+      height: bodyHeight + (details?.labelHeight ?? 0),
+      baselineOffset: impl.baselineOffset(font),
+      ...(details?.labelHeight ? { bodyHeight } : {}),
+      lines: [],
+      image,
+      ...(details ? { details } : {}),
+    };
+  }
+
+  const available = sideBySide && !style.autoWidth
+    ? Math.max(1, baseAvailable - image.width - imageSideGap)
+    : baseAvailable;
   const contentAvailable = Math.max(available, controlsWidth + Math.max(16, style.fontSize));
   const titleAvailable = contentAvailable - controlsWidth;
-  const count = topic.markers.length;
   const markerSize = Math.max(16, Math.min(24, style.fontSize));
   const gap = 6;
   const fullMarkerWidth = count * markerSize + Math.max(0, count - 1) * gap;
@@ -407,18 +443,22 @@ export function measureTopic(
   const headerHeight = Math.max(textHeaderHeight, controlsWidth ? 16 : 0);
   if (details) details.rowWidth = rowWidth;
 
-  const image = topic.image === null ? null : imageDisplaySize(topic.image);
-
-  let width = style.autoWidth
-    ? rowWidth + paddingX * 2
-    : Math.max(style.width, rowWidth + paddingX * 2);
-  if (image !== null) width = Math.max(width, image.width + paddingX * 2);
+  let width: number;
+  let height: number;
+  if (image === null) {
+    width = style.autoWidth ? rowWidth + paddingX * 2 : Math.max(style.width, rowWidth + paddingX * 2);
+    height = headerHeight + paddingY * 2;
+  } else if (sideBySide) {
+    const combinedWidth = image.width + imageSideGap + rowWidth;
+    width = style.autoWidth ? combinedWidth + paddingX * 2 : Math.max(style.width, combinedWidth + paddingX * 2);
+    height = Math.max(headerHeight, image.height) + paddingY * 2;
+  } else {
+    width = style.autoWidth ? rowWidth + paddingX * 2 : Math.max(style.width, rowWidth + paddingX * 2);
+    width = Math.max(width, image.width + paddingX * 2);
+    height = headerHeight + imageGap + image.height + paddingY * 2;
+  }
 
   if (details) width = Math.max(width, details.width + paddingX * 2);
-  const height = image === null
-    ? headerHeight + paddingY * 2
-    : headerHeight + imageGap + image.height + paddingY * 2;
-
   if (details) Object.assign(details, layoutLabelBadges(topic.labels, roundHalf(width), impl));
   const bodyHeight = roundHalf(height + (details?.height ?? 0));
   return {

@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Modal } from '@/components/ui/modal';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
+import { ImageLightbox } from '@/components/ui/image-lightbox';
 import { LoadingState } from '@/components/ui/loading-state';
 import { Select } from '@/components/ui/select';
 import { parseDocument } from '@/editor/model/validate';
@@ -47,6 +48,7 @@ export function XmindReadonlyDialog({
   const [sheetId, setSheetId] = useState(() => viewDocument.viewState?.activeSheetId ?? viewDocument.sheets[0]!.id);
   const sheet = viewDocument.sheets.find((item) => item.id === sheetId) ?? viewDocument.sheets[0]!;
   const fonts = useFontsReady(viewDocument);
+  const [lightbox, setLightbox] = useState<{ src: string; title: string } | null>(null);
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const layout = useMemo(
     () => fonts.ready ? layoutMindmap({ sheet, theme: viewDocument.theme }) : PENDING_LAYOUT,
@@ -99,6 +101,7 @@ export function XmindReadonlyDialog({
                 viewport={viewport}
                 onViewportChange={setViewport}
                 onToggleCollapse={toggleCollapse}
+                onPreviewImage={(image) => setLightbox({ src: image.src, title: image.title })}
                 readOnly
                 ariaLabel={title}
                 className="size-full"
@@ -120,6 +123,7 @@ export function XmindReadonlyDialog({
           }}><Icon name="locate" className="size-4" /></ToolbarButton>
         </div>
       </div>
+      {lightbox ? <ImageLightbox src={lightbox.src} alt={lightbox.title} onClose={() => setLightbox(null)} /> : null}
     </Modal>
   );
 }

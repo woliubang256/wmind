@@ -24,11 +24,21 @@ export function EditingPlugin() {
     const onDoubleClick = (event: MouseEvent) => {
       if (shouldSuppressCanvasClick(event)) return;
       const target = event.target as Element | null;
+      if (target?.closest('[data-image-resize-handle]')) return;
+      const imageHit = target?.closest('[data-topic-image]');
+      if (imageHit) {
+        const imageTopicId = imageHit.getAttribute('data-topic-image');
+        if (!imageTopicId) return;
+        event.preventDefault();
+        latest.current.previewImage(imageTopicId);
+        return;
+      }
       const node = target?.closest('[data-topic-id], [data-summary-id]');
       if (!node) return;
       const id = node.getAttribute('data-topic-id') ?? node.getAttribute('data-summary-id');
       if (!id) return;
       event.preventDefault();
+      latest.current.selectImage(null);
       latest.current.beginEdit(id);
     };
 

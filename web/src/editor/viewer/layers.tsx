@@ -68,6 +68,8 @@ export interface TopicsLayerProps {
   contentReadOnly?: boolean;
   contentInteractive?: boolean;
   contentLabels?: TopicContentLabels;
+  imageInteractive?: boolean;
+  selectedImageId?: string | null;
   /** 只读且宿主接上折叠时，徽标才成为可聚焦按钮；编辑器已有树键盘操作。 */
   collapseInteractive?: boolean;
   collapseLabel?: string;
@@ -94,6 +96,8 @@ export const TopicsLayer = memo(function TopicsLayer({
   contentReadOnly = false,
   contentInteractive = false,
   contentLabels,
+  imageInteractive = false,
+  selectedImageId = null,
   collapseInteractive = false,
   collapseLabel,
   loadingImages = false,
@@ -123,6 +127,8 @@ export const TopicsLayer = memo(function TopicsLayer({
             contentReadOnly={contentReadOnly}
             contentInteractive={contentInteractive}
             contentLabels={contentLabels}
+            imageInteractive={imageInteractive}
+            imageSelected={selectedImageId === box.id}
             collapseInteractive={collapseInteractive}
             collapseLabel={collapseLabel}
             loadingImages={loadingImages}

@@ -43,6 +43,8 @@ export const NODE_METRICS = {
   lineHeightRatio: 1.4,
   /** 文本块与图片之间的竖直间距。 */
   imageGap: 6,
+  /** 图片在左侧 / 右侧时，图片与文本块之间的水平间距。 */
+  imageSideGap: 10,
 } as const;
 
 /**

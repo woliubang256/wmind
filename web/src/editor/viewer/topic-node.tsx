@@ -53,6 +53,8 @@ export interface TopicNodeProps {
   contentReadOnly?: boolean;
   contentInteractive?: boolean;
   contentLabels?: TopicContentLabels;
+  imageInteractive?: boolean;
+  imageSelected?: boolean;
   collapseInteractive?: boolean;
   collapseLabel?: string;
   loadingImages?: boolean;
@@ -91,6 +93,8 @@ export const TopicNode = memo(function TopicNode({
   contentReadOnly = false,
   contentInteractive = false,
   contentLabels,
+  imageInteractive = false,
+  imageSelected = false,
   collapseInteractive = false,
   collapseLabel = 'Collapse / expand',
   loadingImages = false,
@@ -134,22 +138,69 @@ export const TopicNode = memo(function TopicNode({
       {details ? <TopicDetailsView details={details} box={box} geometry={geometry} color={style.textColor} interactive={showBadges && contentInteractive} readOnly={contentReadOnly} labels={contentLabels} loadingImages={loadingImages} /> : null}
 
       {showImage ? (
-        <LoadingSvgImage
-          loading={loadingImages}
-          href={image.src}
-          x={imageX}
-          y={imageY}
-          width={image.width}
-          height={image.height}
-          // `meet` 而不是 `slice`：宁可留白也不裁掉图的内容——导图里的图
-          // 通常是截图或图表，裁掉边角会丢信息。
-          preserveAspectRatio="xMidYMid meet"
-          // 点击要落到节点形状上（选中、拖拽、双击编辑都由形状接管），
-          // 图片自己不该成为命中目标。
-          pointerEvents="none"
-          // 名字已经由外层 treeitem 的 aria-label 提供，图再念一遍是重复。
-          aria-hidden="true"
-        />
+        <>
+          <LoadingSvgImage
+            loading={loadingImages}
+            href={image.src}
+            x={imageX}
+            y={imageY}
+            width={image.width}
+            height={image.height}
+            // `meet` 而不是 `slice`：宁可留白也不裁掉图的内容——导图里的图
+            // 通常是截图或图表，裁掉边角会丢信息。
+            preserveAspectRatio="xMidYMid meet"
+            // 点击命中由透明叠加层接管，保持 <image> 本身与静态导出几何一致。
+            pointerEvents="none"
+            // 名字已经由外层 treeitem 的 aria-label 提供，图再念一遍是重复。
+            aria-hidden="true"
+          />
+          {showBadges && imageInteractive ? (
+            <rect
+              data-topic-image={box.id}
+              x={imageX}
+              y={imageY}
+              width={image.width}
+              height={image.height}
+              fill="transparent"
+              style={{ cursor: contentReadOnly ? 'zoom-in' : 'pointer' }}
+            />
+          ) : null}
+          {showBadges && imageSelected && !editing ? (
+            <g data-topic-image-selection={box.id}>
+              <rect
+                x={imageX}
+                y={imageY}
+                width={image.width}
+                height={image.height}
+                fill="none"
+                stroke="#38BDF8"
+                strokeWidth={1.5}
+                pointerEvents="none"
+              />
+              {([
+                { corner: 'nw', cx: imageX, cy: imageY, cursor: 'nwse-resize' },
+                { corner: 'ne', cx: imageX + image.width, cy: imageY, cursor: 'nesw-resize' },
+                { corner: 'sw', cx: imageX, cy: imageY + image.height, cursor: 'nesw-resize' },
+                { corner: 'se', cx: imageX + image.width, cy: imageY + image.height, cursor: 'nwse-resize' },
+              ] as const).map(({ corner, cx, cy, cursor }) => (
+                <rect
+                  key={corner}
+                  data-image-resize-handle={corner}
+                  data-image-resize-topic={box.id}
+                  x={cx - 4}
+                  y={cy - 4}
+                  width={8}
+                  height={8}
+                  rx={1.5}
+                  fill="#FFFFFF"
+                  stroke="#38BDF8"
+                  strokeWidth={1.5}
+                  style={{ cursor }}
+                />
+              ))}
+            </g>
+          ) : null}
+        </>
       ) : null}
 
       {markerRects.map(({ marker, x, y, size }, index) => <MarkerIcon key={`${marker.markerId}-${index}`} markerId={marker.markerId} backdrop
@@ -267,6 +318,8 @@ function areEqual(prev: TopicNodeProps, next: TopicNodeProps): boolean {
     prev.loadingImages === next.loadingImages &&
     prev.contentInteractive === next.contentInteractive &&
     prev.contentReadOnly === next.contentReadOnly &&
+    prev.imageInteractive === next.imageInteractive &&
+    prev.imageSelected === next.imageSelected &&
     prev.treeItem === next.treeItem
   );
 }

@@ -43,6 +43,12 @@ export interface EditingTopicDraft {
   title: string;
 }
 
+export interface ImageResizeDraft {
+  id: string;
+  width: number;
+  height: number;
+}
+
 export interface LayoutOptions {
   compact: boolean;
   /** 关闭后所有一级分支都排到右侧（对应 XMind 的「自动平衡」开关）。 */
@@ -57,6 +63,8 @@ export interface LayoutInput {
   measure?: MeasureFn;
   /** 正在编辑的主题草稿：仅影响布局预览，不修改文档。 */
   editingTopic?: EditingTopicDraft;
+  /** 正在拖拽缩放的图片草稿：仅影响布局预览，不修改文档。 */
+  imageOverride?: ImageResizeDraft;
   options?: Partial<LayoutOptions>;
 }
 
@@ -145,7 +153,7 @@ export function layoutMindmap(input: LayoutInput): LayoutResult {
     isRoot: true,
     isFloating: false,
     isSummary: false,
-  }, input.sheet.topicShape, input.editingTopic);
+  }, input.sheet.topicShape, input.editingTopic, input.imageOverride);
 
   const out: Out = { boxes: new Map(), sizes: new Map(), styles: new Map(), edges: [] };
   const ctx: Ctx = {
@@ -175,7 +183,7 @@ export function layoutMindmap(input: LayoutInput): LayoutResult {
       layoutHorizontal(root, autoBalance, ctx);
   }
 
-  placeFloating(input.sheet, theme, measure, ctx, input.editingTopic);
+  placeFloating(input.sheet, theme, measure, ctx, input.editingTopic, input.imageOverride);
 
   return finalize(out, spacing.padding);
 }
@@ -234,12 +242,21 @@ function measureNode(
   ctx: StyleContext,
   shape?: ShapeClass,
   editingTopic?: EditingTopicDraft,
+  imageOverride?: ImageResizeDraft,
 ): MeasuredNode {
   const resolved = resolveStyle(topic, ctx, theme);
   // 画布统一形状先于测量生效；不修改主题缓存及节点原有的显式样式。
   const style = shape === undefined || shape === resolved.shape ? resolved : { ...resolved, shape };
   const isEditing = editingTopic !== undefined && topic.id === editingTopic.id;
-  const effectiveTopic = isEditing ? { ...topic, title: editingTopic.title } : topic;
+  const isResizing = imageOverride !== undefined && topic.id === imageOverride.id && topic.image !== null;
+  let effectiveTopic = topic;
+  if (isEditing || isResizing) {
+    effectiveTopic = {
+      ...topic,
+      ...(isEditing ? { title: editingTopic.title } : {}),
+      ...(isResizing && topic.image ? { image: { ...topic.image, width: imageOverride.width, height: imageOverride.height } } : {}),
+    };
+  }
   const size = measure(effectiveTopic, style, isEditing ? { forceTitleRow: true } : undefined);
 
   // 折叠节点不测量子树——这既是性能优化，也是语义：折叠的含义就是「别管里面」。
@@ -253,7 +270,7 @@ function measureNode(
           isRoot: false,
           isFloating: false,
           isSummary: false,
-        }, shape, editingTopic),
+        }, shape, editingTopic, imageOverride),
       );
     });
   }
@@ -861,7 +878,14 @@ function placeNodeAt(node: MeasuredNode, x: number, y: number, side: Side, ctx: 
  * 无论主结构是横向还是纵向，自由主题都按横向排列——它们是脱离结构的东西，
  * 混进纵向树里反而更乱。
  */
-function placeFloating(sheet: Sheet, theme: Theme, measure: MeasureFn, ctx: Ctx, editingTopic?: EditingTopicDraft): void {
+function placeFloating(
+  sheet: Sheet,
+  theme: Theme,
+  measure: MeasureFn,
+  ctx: Ctx,
+  editingTopic?: EditingTopicDraft,
+  imageOverride?: ImageResizeDraft,
+): void {
   if (sheet.floatingTopics.length === 0) return;
   const { siblingGap } = ctx.spacing;
 
@@ -884,7 +908,7 @@ function placeFloating(sheet: Sheet, theme: Theme, measure: MeasureFn, ctx: Ctx,
       isRoot: false,
       isFloating: true,
       isSummary: false,
-    }, sheet.topicShape, editingTopic);
+    }, sheet.topicShape, editingTopic, imageOverride);
     subtreeHeightOf(measured, siblingGap);
     // 自由主题不参与列对齐：它们的起点是整棵树的左边界，套用主树的列坐标
     // 会被拽到树中间去。

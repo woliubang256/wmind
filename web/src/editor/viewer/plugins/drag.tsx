@@ -117,7 +117,7 @@ export function DragPlugin() {
       if (event.button !== 0) return;
       const target = event.target as Element | null;
       if (!target) return;
-      if (target.closest('[data-collapse-toggle]')) return;
+      if (target.closest('[data-collapse-toggle], [data-image-resize-handle]')) return;
       const node = target.closest('[data-topic-id]');
       if (!node) return;
       const id = node.getAttribute('data-topic-id');
@@ -149,6 +149,7 @@ export function DragPlugin() {
         const dy = event.clientY - current.startClient.y;
         if (Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
         current.active = true;
+        latest.current.selectImage(null);
         // 捕获指针：拖出 svg 边界（甚至拖到工具栏上）也要继续收到事件，
         // 否则松手时收不到 pointerup，拖拽状态会卡住。
         svg.setPointerCapture(event.pointerId);

@@ -35,6 +35,7 @@ import { updateContentCommand, type ContentPatch } from '@/editor/commands/conte
 import { safeTopicHref } from '@/editor/model/topic-content';
 import { downloadEmbedded } from './insert-files';
 import { Icon } from '@/components/ui/icon';
+import { ImageLightbox } from '@/components/ui/image-lightbox';
 import { Select } from '@/components/ui/select';
 import { collectSummaries, countSheetNodes, findTopic, findTopicInSheet, sheetById } from '@/editor/model/traverse';
 import { newSheetId } from '@/editor/model/ids';
@@ -49,7 +50,7 @@ import { EDITOR_PLUGINS, READ_ONLY_PLUGINS } from '@/editor/viewer/plugins';
 import { shouldSuppressCanvasClick } from '@/editor/viewer/plugins/canvas-gestures';
 import { MindMapViewer } from '@/editor/viewer/mind-map-viewer';
 import { topicElementId } from '@/editor/viewer/a11y-ids';
-import type { Topic } from '@/editor/model/types';
+import type { Topic, TopicImagePosition } from '@/editor/model/types';
 import type { Style, Theme } from '@/editor/model/types';
 import {
   applyThemeCommand,
@@ -290,6 +291,8 @@ function Workspace({ uid, enabled, initialDraft, initialThumbnailUrl }: Workspac
   const documentLoadGeneration = useEditor((state) => state.documentLoadGeneration);
 
   const [contentPopover, setContentPopover] = useState<{ topicId: string; sheetId: string; anchor: Element } | null>(null);
+  const [selectedImageId, setSelectedImageId] = useState<string | null>(null);
+  const [lightbox, setLightbox] = useState<{ src: string; title: string } | null>(null);
   const [preview, setPreview] = useState(false);
   /** 画布 / 大纲两种视图。大纲是同一份文档的另一种投影，切换不丢任何东西。 */
   const [view, setView] = useState<'canvas' | 'outline'>('canvas');
@@ -530,7 +533,18 @@ function Workspace({ uid, enabled, initialDraft, initialThumbnailUrl }: Workspac
     if (fittedSheet.current === sheetId) return;
     fittedSheet.current = sheetId;
     setActiveAnnotation(null);
+    setSelectedImageId(null);
   }, [sheetId]);
+
+  useEffect(() => {
+    if (!selectedImageId) return;
+    if (preview || view !== 'canvas' || editingId !== null || selection.length !== 1 || selection[0] !== selectedImageId) {
+      setSelectedImageId(null);
+      return;
+    }
+    const found = findTopicInSheet(sheet, selectedImageId);
+    if (!found?.topic.image) setSelectedImageId(null);
+  }, [selectedImageId, preview, view, editingId, selection, sheet]);
 
   const zoomAtCenter = (factor: number) => {
     const element = canvasRef.current;
@@ -562,16 +576,50 @@ function Workspace({ uid, enabled, initialDraft, initialThumbnailUrl }: Workspac
     void autosave.flush();
   }, [autosave]);
 
+  const updateTopicImage = useCallback(
+    (id: string, patch: { position?: TopicImagePosition; width?: number; height?: number }) => {
+      const state = store.getState();
+      const currentSheet = sheetById(state.doc, state.sheetId);
+      const existing = findTopicInSheet(currentSheet, id)?.topic.image;
+      if (!existing) return;
+      const nextPosition = patch.position ?? existing.position;
+      const nextImage = {
+        src: existing.src,
+        width: patch.width ?? existing.width,
+        height: patch.height ?? existing.height,
+        ...(nextPosition && nextPosition !== 'bottom' ? { position: nextPosition } : {}),
+      };
+      state.dispatch(updateContentCommand([id], { image: nextImage }));
+    },
+    [store],
+  );
+
+  const removeTopicImage = useCallback(
+    (id: string) => {
+      store.getState().dispatch(updateContentCommand([id], { image: null }));
+      setSelectedImageId(null);
+    },
+    [store],
+  );
+
   const deleteSelection = useCallback(() => {
     const state = store.getState();
+    if (selectedImageId && state.selection.length === 1 && state.selection[0] === selectedImageId) {
+      const currentSheet = sheetById(state.doc, state.sheetId);
+      if (findTopicInSheet(currentSheet, selectedImageId)?.topic.image) {
+        removeTopicImage(selectedImageId);
+        return;
+      }
+    }
     if (state.selection.length) {
       state.dispatch(removeTopicsCommand(state.selection));
       setActiveAnnotation(null);
+      setSelectedImageId(null);
     } else if (activeAnnotation && activeAnnotation.kind !== 'summary') {
       state.dispatch(removeAnnotationCommand(activeAnnotation.kind, activeAnnotation.id));
       setActiveAnnotation(null);
     }
-  }, [activeAnnotation, store]);
+  }, [activeAnnotation, selectedImageId, removeTopicImage, store]);
 
   const actions = useEditorActions({
     layout,
@@ -580,7 +628,10 @@ function Workspace({ uid, enabled, initialDraft, initialThumbnailUrl }: Workspac
     onResetZoom: resetZoom,
     onSave: save,
     onDeleteSelection: deleteSelection,
-    onClearSelection: () => setActiveAnnotation(null),
+    onClearSelection: () => {
+      setActiveAnnotation(null);
+      setSelectedImageId(null);
+    },
   });
 
   /**
@@ -731,14 +782,15 @@ function Workspace({ uid, enabled, initialDraft, initialThumbnailUrl }: Workspac
 
   // 编辑态整张键位表都关掉：输入框自己处理 Esc / Enter / Shift+Enter / Tab，
   // 导图再插手就会把用户的换行吞成「新建主题」。
-  useHotkeys(rootRef, actions, { enabled: !preview && editingId === null && insertState === null });
+  useHotkeys(rootRef, actions, { enabled: !preview && editingId === null && insertState === null && lightbox === null });
   useTypeToEdit(canvasRef, () => {
     const state = store.getState();
     if (state.selection.length !== 1) return;
     const id = state.selection[0]!;
     if (!findTopicInSheet(sheetById(state.doc, state.sheetId), id) || !layout.boxes.has(id)) return;
+    setSelectedImageId(null);
     state.setEditing(id);
-  }, fonts.ready && view === 'canvas' && !preview && editingId === null && insertState === null);
+  }, fonts.ready && view === 'canvas' && !preview && editingId === null && insertState === null && lightbox === null);
 
   /**
    * 挂载后把焦点放到画布上。
@@ -1189,6 +1241,15 @@ function Workspace({ uid, enabled, initialDraft, initialThumbnailUrl }: Workspac
                 onDetachTopics={(ids) => {
                   store.getState().dispatch(detachTopicsCommand(ids));
                 }}
+                selectedImageId={preview ? null : selectedImageId}
+                onSelectImage={(id) => {
+                  setSelectedImageId(id);
+                  if (id) setActiveAnnotation(null);
+                }}
+                onPreviewImage={(image) => setLightbox({ src: image.src, title: image.title })}
+                onUpdateImage={updateTopicImage}
+                onReplaceImage={(id) => openInsert('image', [id])}
+                onRemoveImage={removeTopicImage}
               />
               </div>
               <CanvasScrollbars canvasRef={canvasRef} bounds={contentBounds} viewport={viewport} onChange={setViewport} />
@@ -1385,6 +1446,14 @@ function Workspace({ uid, enabled, initialDraft, initialThumbnailUrl }: Workspac
             onClose={() => setExportOpen(false)}
           />
         </Suspense>
+      ) : null}
+
+      {lightbox ? (
+        <ImageLightbox
+          src={lightbox.src}
+          alt={lightbox.title}
+          onClose={() => setLightbox(null)}
+        />
       ) : null}
 
       {/*

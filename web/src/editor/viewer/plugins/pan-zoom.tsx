@@ -120,7 +120,7 @@ export function PanZoomPlugin() {
     const onPointerDown = (event: PointerEvent) => {
       if (event.button !== 0 && event.button !== 1) return;
       const target = event.target instanceof Element ? event.target : null;
-      const blank = !target?.closest('[data-topic-id], [data-summary-id], [data-relationship-id], [data-routing-relationship-id], [data-boundary-id], [data-collapse-toggle], [data-topic-content-kind]');
+      const blank = !target?.closest('[data-topic-id], [data-summary-id], [data-relationship-id], [data-routing-relationship-id], [data-boundary-id], [data-collapse-toggle], [data-topic-content-kind], [data-image-resize-handle]');
       const readOnlySurface = latest.current.readOnly && !target?.closest('[data-collapse-toggle], [data-topic-content-kind]');
       apply(runtime.tracker.down({
         pointerId: event.pointerId,

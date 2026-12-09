@@ -12,6 +12,7 @@ import { PanZoomPlugin } from './pan-zoom';
 import { CollapsePlugin } from './collapse';
 import { SelectionPlugin } from './selection';
 import { EditingPlugin } from './editing';
+import { ImageResizePlugin } from './image-resize';
 import { DragPlugin } from './drag';
 import { MarqueePlugin } from './marquee';
 import { RelationshipsPlugin } from './relationships';
@@ -34,6 +35,7 @@ export const EDITOR_PLUGINS: ViewerPlugin[] = [
   { key: 'selection', Overlay: SelectionPlugin },
   { key: 'relationships', Overlay: RelationshipsPlugin },
   { key: 'editing', Overlay: EditingPlugin },
+  { key: 'image-resize', Overlay: ImageResizePlugin },
   { key: 'drag', Overlay: DragPlugin },
   { key: 'marquee', Overlay: MarqueePlugin },
 ];

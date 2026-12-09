@@ -25,6 +25,7 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
+import { ImageLightbox } from '@/components/ui/image-lightbox';
 import { LoadingState } from '@/components/ui/loading-state';
 import { TextField } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
@@ -153,6 +154,7 @@ function ShareCanvas({ share }: { share: PublicShare }) {
   const [sheetId, setSheetId] = useState(() => document.viewState?.activeSheetId ?? document.sheets[0]!.id);
   const sheet = document.sheets.find((item) => item.id === sheetId) ?? document.sheets[0]!;
   const [exportOpen, setExportOpen] = useState(false);
+  const [lightbox, setLightbox] = useState<{ src: string; title: string } | null>(null);
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const layout = useMemo(
     () => fonts.ready ? layoutMindmap({ sheet, theme: document.theme }) : PENDING_LAYOUT,
@@ -213,6 +215,7 @@ function ShareCanvas({ share }: { share: PublicShare }) {
             viewport={viewport}
             onViewportChange={setViewport}
             onToggleCollapse={toggleCollapse}
+            onPreviewImage={(image) => setLightbox({ src: image.src, title: image.title })}
             readOnly
             ariaLabel={share.title}
             className="size-full"
@@ -246,6 +249,8 @@ function ShareCanvas({ share }: { share: PublicShare }) {
           <ExportDialog open={exportOpen} document={document} sheetId={sheet.id} brandLocked onClose={() => setExportOpen(false)} />
         </Suspense>
       ) : null}
+
+      {lightbox ? <ImageLightbox src={lightbox.src} alt={lightbox.title} onClose={() => setLightbox(null)} /> : null}
     </div>
   );
 }

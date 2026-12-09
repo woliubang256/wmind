@@ -13,7 +13,7 @@ import type { AnnotationLayout } from '../layout/annotations';
  */
 
 import type { ComponentType, RefObject } from 'react';
-import type { Sheet, Theme, RelationshipRouting } from '../model/types';
+import type { Sheet, Theme, RelationshipRouting, TopicImagePosition } from '../model/types';
 import type { LayoutResult, Point } from '../layout/types';
 
 export interface Viewport {
@@ -70,6 +70,12 @@ export interface ViewerContextValue {
   moveTopics(ids: string[], parentId: string, index?: number): void;
   /** 拖到空白处：把一组节点转为自由主题。 */
   detachTopics(ids: string[]): void;
+  /** 当前被选中的图片所属主题 id。 */
+  selectedImageId: string | null;
+  selectImage(id: string | null): void;
+  previewImage(id: string): void;
+  previewImageResize(draft: { id: string; width: number; height: number } | null): void;
+  updateImage(id: string, patch: { position?: TopicImagePosition; width?: number; height?: number }): void;
 }
 
 /**

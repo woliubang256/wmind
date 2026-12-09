@@ -8,7 +8,7 @@ import type { TopicDetails } from './topic-details';
  * 和将来的服务端渲染。
  */
 
-import type { ComputedStyle, LineEnd, LineStyle, Marker } from '../model/types';
+import type { ComputedStyle, LineEnd, LineStyle, Marker, TopicImagePosition } from '../model/types';
 
 export interface Rect {
   x: number;
@@ -119,6 +119,8 @@ export interface ImageSize {
   src: string;
   width: number;
   height: number;
+  /** 图片相对标题的位置；缺省为 bottom。 */
+  position?: TopicImagePosition;
 }
 
 export interface MarkerLayout {
