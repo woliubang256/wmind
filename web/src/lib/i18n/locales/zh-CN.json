@@ -1421,6 +1421,7 @@
     "upcoming": "接下来 5 次执行",
     "invalidSchedule": "Cron 表达式或时区无效，或没有可执行的日期。",
     "checkingSchedule": "正在计算执行时间…",
+    "scheduleUnavailable": "暂时无法获取执行时间。",
     "target": "备份方式",
     "s3Compatible": "S3 / 兼容存储",
     "davURL": "WebDAV 目录地址",

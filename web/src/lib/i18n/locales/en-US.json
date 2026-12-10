@@ -1421,6 +1421,7 @@
     "upcoming": "Next 5 runs",
     "invalidSchedule": "The Cron expression or time zone is invalid, or no execution date exists.",
     "checkingSchedule": "Calculating run times…",
+    "scheduleUnavailable": "Run times are temporarily unavailable.",
     "target": "Backup destination",
     "s3Compatible": "S3 / compatible storage",
     "davURL": "WebDAV directory URL",

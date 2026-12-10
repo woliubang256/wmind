@@ -11,6 +11,7 @@ import { EmptyState, Panel } from '@/components/ui/panel';
 import { Select } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { backupApi, backupKeys, type BackupConfiguration, type BackupJob, type BackupState, type RestorePreview } from './backup-api';
+import { sameSchedule, schedulePreview } from './backup-schedule';
 import { CronEditor } from './cron-editor';
 import { timezoneOptions } from './timezones';
 
@@ -22,7 +23,7 @@ export function BackupPanel({ base }: { base?: string }) {
   const query = useQuery({ queryKey: [...backupKeys.state, base ?? 'local'], queryFn: () => backupApi.get(base), refetchInterval: (state) => state.state.data?.busy ? 2000 : 15000 });
   if (query.isError) return <EmptyState icon="alert" title={t('backup.loadFailed')} description={errorMessage(query.error)} action={<Button size="sm" variant="outline" onClick={() => void query.refetch()}>{t('common.retry')}</Button>} />;
   if (!query.data) return <LoadingState label={t('backup.loading')} className="min-h-64" />;
-  return <div className="space-y-5"><BackupForm state={query.data} /><RestorePanel busy={query.data.busy} maxBytes={query.data.maxUploadBytes} /><JobHistory state={query.data} /></div>;
+  return <div className="space-y-5"><BackupForm state={query.data} base={base} /><RestorePanel busy={query.data.busy} maxBytes={query.data.maxUploadBytes} base={base} /><JobHistory state={query.data} /></div>;
 }
 
 function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
@@ -36,12 +37,23 @@ function BackupForm({ state, base }: { state: BackupState; base?: string }) {
   const [schedule, setSchedule] = useState({ cron: draft.cron, timezone: draft.timezone });
   const timezones = useMemo(() => timezoneOptions(draft.timezone), [draft.timezone]);
   useEffect(() => { const timer = setTimeout(() => setSchedule({ cron: draft.cron, timezone: draft.timezone }), 350); return () => clearTimeout(timer); }, [draft.cron, draft.timezone]);
-  const preview = useQuery({ queryKey: ['admin', 'backup-schedule', schedule], queryFn: () => backupApi.schedule(schedule.cron, schedule.timezone, base), retry: false, staleTime: 60000 });
-  const scheduleCurrent = schedule.cron === draft.cron && schedule.timezone === draft.timezone;
-  const scheduleValid = scheduleCurrent && preview.isSuccess;
+  const scheduleCurrent = sameSchedule(schedule, draft);
+  const scheduleSaved = sameSchedule(state.configuration, draft);
+  const preview = useQuery({
+    queryKey: ['admin', 'backup-schedule', base ?? 'local', schedule],
+    queryFn: () => backupApi.schedule(schedule.cron, schedule.timezone, base),
+    enabled: !scheduleSaved && scheduleCurrent,
+    retry: false,
+    staleTime: 60_000,
+  });
+  const upcoming = schedulePreview(
+    state.configuration, draft, state.nextRuns,
+    scheduleCurrent ? { dates: preview.data?.nextRuns, error: preview.error } : {},
+  );
+  const scheduleValid = scheduleSaved || upcoming.kind === 'ready';
   const dirty = JSON.stringify(draft) !== JSON.stringify(state.configuration);
   const retentionValid = Number.isInteger(draft.retainCount) && draft.retainCount >= 1 && draft.retainCount <= 1000;
-  const save = useMutation({ mutationFn: () => backupApi.save(draft, base), onSuccess: (updated) => { queryClient.setQueryData(backupKeys.state, updated); setDraft(updated.configuration); toast.success(t('backup.saved')); }, onError: (error) => toast.error(errorMessage(error)) });
+  const save = useMutation({ mutationFn: () => backupApi.save(draft, base), onSuccess: (updated) => { queryClient.setQueryData([...backupKeys.state, base ?? 'local'], updated); setDraft(updated.configuration); toast.success(t('backup.saved')); }, onError: (error) => toast.error(errorMessage(error)) });
   const test = useMutation({ mutationFn: () => backupApi.test(draft, base), onSuccess: () => toast.success(t('backup.testPassed')), onError: (error) => toast.error(errorMessage(error)) });
   const run = useMutation({ mutationFn: () => backupApi.run(base), onSuccess: () => { void queryClient.invalidateQueries({ queryKey: backupKeys.state }); toast.success(t('backup.started')); }, onError: (error) => toast.error(errorMessage(error)) });
   const disabled = state.busy || save.isPending || test.isPending || run.isPending;
@@ -54,7 +66,7 @@ function BackupForm({ state, base }: { state: BackupState; base?: string }) {
     : draft.target === 'webdav'
       ? draft.webdav.passwordSet
       : draft.s3.accessKeySet || draft.s3.secretKeySet || draft.s3.sessionTokenSet;
-  const formatTime = (raw: string) => new Intl.DateTimeFormat(i18n.resolvedLanguage, { timeZone: schedule.timezone, dateStyle: 'medium', timeStyle: 'short' }).format(new Date(raw));
+  const formatTime = (raw: string) => new Intl.DateTimeFormat(i18n.resolvedLanguage, { timeZone: draft.timezone, dateStyle: 'medium', timeStyle: 'short' }).format(new Date(raw));
   return <Panel title={t('backup.backupTitle')} description={t('backup.backupDescription')}>
     <form className="space-y-5" onSubmit={(event) => { event.preventDefault(); if (!disabled && scheduleValid && retentionValid) save.mutate(); }}>
       <Switch checked={draft.enabled} disabled={disabled} onCheckedChange={(value) => set('enabled', value)} label={t('backup.enabled')} description={t('backup.enabledHint')} />
@@ -69,7 +81,12 @@ function BackupForm({ state, base }: { state: BackupState; base?: string }) {
         </CronEditor>
         <div className="rounded-lg bg-muted/50 px-3 py-2.5 text-xs" aria-live="polite">
           <p className="font-medium">{t('backup.upcoming')} <span className="font-normal text-muted-foreground">{draft.timezone}</span></p>
-          {preview.isError && scheduleCurrent ? <p role="alert" className="mt-1 text-destructive">{t('backup.invalidSchedule')}</p> : !scheduleCurrent || preview.isFetching ? <LoadingState inline label={t('backup.checkingSchedule')} className="mt-1 text-xs" /> : <ol className="mt-1.5 grid gap-x-6 gap-y-1 text-muted-foreground sm:grid-cols-2">{preview.data?.nextRuns.map((date) => <li key={date}>{formatTime(date)}</li>)}</ol>}
+          {upcoming.kind === 'invalid' && <p role="alert" className="mt-1 text-destructive">{t('backup.invalidSchedule')}</p>}
+          {upcoming.kind === 'unavailable' && (preview.isFetching
+            ? <LoadingState inline label={t('backup.checkingSchedule')} className="mt-1 text-xs" />
+            : <div className="mt-1 flex flex-wrap items-center gap-x-2"><p role="alert" className="text-destructive">{t('backup.scheduleUnavailable')}</p><Button type="button" variant="outline" size="sm" onClick={() => void preview.refetch()}>{t('common.retry')}</Button></div>)}
+          {upcoming.kind === 'pending' && <LoadingState inline label={t('backup.checkingSchedule')} className="mt-1 text-xs" />}
+          {upcoming.kind === 'ready' && <ol className="mt-1.5 grid gap-x-6 gap-y-1 text-muted-foreground sm:grid-cols-2">{upcoming.dates.map((date) => <li key={date}>{formatTime(date)}</li>)}</ol>}
         </div>
       </fieldset>
       <fieldset disabled={disabled} className="space-y-4 border-t border-border/70 pt-4">
