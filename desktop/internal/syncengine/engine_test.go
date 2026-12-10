@@ -404,6 +404,57 @@ func TestPushSendsLocalChanges(t *testing.T) {
 	}
 }
 
+func TestSyncAcknowledgesAlreadyUploadedContent(t *testing.T) {
+	engine, local, remote, store := newEngine(t)
+	createLocal(t, local, "map-1", "first")
+	if _, err := engine.Upload(t.Context(), "map-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := local.UpdateWithVersion(t.Context(), domain.UpdateMapInput{
+		UID: "map-1", OwnerID: local.owner, Title: "second", Document: doc("second"),
+		ExpectedVersion: 1, NodeCount: 1, Now: local.tick(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := remote.Save(t.Context(), "map-1", 1, "second", doc("second")); err != nil {
+		t.Fatal(err)
+	}
+	result, err := engine.Sync(t.Context())
+	if err != nil || len(result.Conflicts) != 0 {
+		t.Fatalf("sync: %+v, %v", result, err)
+	}
+	record, err := store.Get(t.Context(), "map-1")
+	if err != nil || record.State != syncstate.StateSynced || record.BaseVersion != 2 || remote.saves != 1 {
+		t.Fatalf("baseline: %+v, %v; saves: %d", record, err, remote.saves)
+	}
+}
+
+func TestPendingPushRetriesAfterReconnect(t *testing.T) {
+	engine, local, remote, store := newEngine(t)
+	createLocal(t, local, "map-1", "first")
+	if _, err := engine.Upload(t.Context(), "map-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := local.UpdateWithVersion(t.Context(), domain.UpdateMapInput{
+		UID: "map-1", OwnerID: local.owner, Title: "second", Document: doc("second"),
+		ExpectedVersion: 1, NodeCount: 1, Now: local.tick(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	remote.unavailable = true
+	if err := engine.pushPending(t.Context()); !errors.Is(err, cloud.ErrUnavailable) {
+		t.Fatalf("expected offline error, got %v", err)
+	}
+	remote.unavailable = false
+	if err := engine.pushPending(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	record, err := store.Get(t.Context(), "map-1")
+	if err != nil || record.State != syncstate.StateSynced || remote.saves != 1 || remote.maps["map-1"].Title != "second" {
+		t.Fatalf("edit was not pushed: %+v, %v", record, err)
+	}
+}
+
 func TestBothChangedIsConflict(t *testing.T) {
 	engine, local, remote, store := newEngine(t)
 	createLocal(t, local, "map-1", "第一版")

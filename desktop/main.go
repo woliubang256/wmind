@@ -411,13 +411,23 @@ func assembleLocal(ctx context.Context, paths localmode.Paths, logger *slog.Logg
 		return nil, err
 	}
 
+	syncContext, stopSync := context.WithCancel(ctx)
+	syncDone := make(chan struct{})
+	go func() {
+		defer close(syncDone)
+		engine.RunPendingPushes(syncContext)
+	}()
 	return &localInstance{
 		Handler:     handler,
 		ShellToken:  shellToken,
 		AccessToken: accessToken,
 		Engine:      engine,
 		MCP:         mcpManager,
-		Close:       app.Close,
+		Close: func() {
+			stopSync()
+			<-syncDone
+			app.Close()
+		},
 	}, nil
 }
 

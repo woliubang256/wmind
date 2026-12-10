@@ -149,6 +149,38 @@ func (e *Engine) Sync(ctx context.Context) (*Result, error) {
 	return e.sync(ctx, remote, serverURL)
 }
 
+// RunPendingPushes retries saved local changes without replacing open documents.
+func (e *Engine) RunPendingPushes(ctx context.Context) {
+	ticker := time.NewTicker(10 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := e.pushPending(ctx); err != nil && ctx.Err() == nil {
+				e.log.Debug("background map sync will retry", "err", err)
+			}
+		}
+	}
+}
+
+func (e *Engine) pushPending(ctx context.Context) error {
+	e.operations.Lock()
+	defer e.operations.Unlock()
+	e.mu.Lock()
+	remote, serverURL := e.remote, e.serverURL
+	e.mu.Unlock()
+	if remote == nil || ctx.Err() != nil {
+		return ctx.Err()
+	}
+	snapshot, err := e.snapshot(ctx)
+	if err != nil {
+		return err
+	}
+	return e.push(ctx, remote, serverURL, snapshot, &Result{})
+}
+
 func (e *Engine) sync(ctx context.Context, remote Remote, serverURL string) (*Result, error) {
 	snapshot, err := e.snapshot(ctx)
 	if err != nil {
@@ -352,17 +384,24 @@ func (e *Engine) applyRemoteChange(ctx context.Context, remote Remote, serverURL
 		return nil
 	}
 	localChanged := hashBytes(local.Document) != record.BaseLocalHash
+	detail, err := remote.GetMap(ctx, item.UID)
+	if err != nil {
+		return err
+	}
 	if localChanged {
+		document, err := e.transferImages(ctx, remote, detail.Document, false)
+		if err != nil {
+			return err
+		}
+		if detail.Title == local.Title && hashBytes(document) == hashBytes(local.Document) {
+			return e.recordSynced(ctx, record, detail, local.Document)
+		}
 		record.State = syncstate.StateConflict
 		record.UpdatedAt = e.now()
 		result.Conflicts = append(result.Conflicts, record.MapUID)
 		return e.store.Put(ctx, record)
 	}
 
-	detail, err := remote.GetMap(ctx, item.UID)
-	if err != nil {
-		return err
-	}
 	updated, err := e.savePulledMap(ctx, remote, detail, local, remoteTime(item.UpdatedAt, e.now()))
 	if err != nil {
 		if errors.Is(err, domain.ErrVersionConflict) {
@@ -372,14 +411,18 @@ func (e *Engine) applyRemoteChange(ctx context.Context, remote Remote, serverURL
 		return err
 	}
 
+	result.Pulled++
+	return e.recordSynced(ctx, record, detail, updated.Document)
+}
+
+func (e *Engine) recordSynced(ctx context.Context, record *syncstate.Record, detail *cloud.Map, localDocument []byte) error {
 	synced := e.now()
 	record.BaseVersion = detail.Version
 	record.BaseHash = detail.DocumentHash
-	record.BaseLocalHash = hashBytes(updated.Document)
+	record.BaseLocalHash = hashBytes(localDocument)
 	record.LastSyncedAt = &synced
 	record.State = syncstate.StateSynced
 	record.UpdatedAt = synced
-	result.Pulled++
 	return e.store.Put(ctx, record)
 }
 
@@ -543,15 +586,8 @@ func (e *Engine) pushOne(ctx context.Context, remote Remote, serverURL string, s
 	for attempt := 0; attempt < 2; attempt++ {
 		saved, err := remote.Save(ctx, record.RemoteUID, record.BaseVersion, local.Title, document)
 		if err == nil {
-			synced := e.now()
-			record.BaseVersion = saved.Version
-			record.BaseHash = saved.DocumentHash
-			record.BaseLocalHash = hashBytes(local.Document)
-			record.LastSyncedAt = &synced
-			record.State = syncstate.StateSynced
-			record.UpdatedAt = synced
 			result.Pushed++
-			return e.store.Put(ctx, record)
+			return e.recordSynced(ctx, record, saved, local.Document)
 		}
 		var conflict *cloud.ConflictError
 		if !errors.As(err, &conflict) {
@@ -561,6 +597,13 @@ func (e *Engine) pushOne(ctx context.Context, remote Remote, serverURL string, s
 			// 只是版本号漂移，内容与基线一致：带上新版本再来一次。
 			record.BaseVersion = conflict.CurrentVersion
 			continue
+		}
+		current, err := remote.GetMap(ctx, record.RemoteUID)
+		if err != nil {
+			return err
+		}
+		if current.Title == local.Title && hashBytes(current.Document) == hashBytes(document) {
+			return e.recordSynced(ctx, record, current, local.Document)
 		}
 		record.State = syncstate.StateConflict
 		record.UpdatedAt = e.now()
