@@ -16,6 +16,7 @@ interface Harness {
   events: string[];
   /** 改一次文档（换引用，模拟 immer 产出新文档）。 */
   touch(): void;
+  pan(): void;
   /** 换一份「从服务器拉下来的」文档。 */
   replace(doc: WmindDocument): void;
   setVersion(version: number): void;
@@ -58,6 +59,10 @@ function harness(options: { debounceMs?: number; maxWaitMs?: number; retryDelays
       revision += 1;
       doc = { ...doc, meta: { ...doc.meta, updatedAt: new Date(revision).toISOString() } };
     },
+    pan() {
+      revision += 1;
+      doc = { ...doc, viewState: { activeSheetId: doc.sheets[0]!.id, sheets: {} } };
+    },
     replace(next) {
       doc = next;
       revision = 0;
@@ -80,6 +85,19 @@ afterEach(() => {
 });
 
 describe('自动保存状态机', () => {
+  it('视角保存遇到较新的远端内容时，后续编辑仍使用原内容版本', async () => {
+    const h = harness();
+    h.ctrl.markClean();
+    h.pan();
+    expect(await h.ctrl.flush()).toBe('saved');
+    expect(h.calls[0]).toMatchObject({ version: 1, viewOnly: true });
+    expect(h.events).toEqual(['saving', 'saved:1']);
+    h.touch();
+    expect(await h.ctrl.flush()).toBe('saved');
+    expect(h.calls[1]).not.toHaveProperty('viewOnly');
+    expect(h.calls[1]?.version).toBe(1);
+  });
+
   it('编辑停止 100ms 后才保存，连续编辑只保存一次', async () => {
     const h = harness();
     h.touch();

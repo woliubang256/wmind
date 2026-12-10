@@ -102,8 +102,10 @@ func (r *fakeMapRepo) UpdateWithVersion(_ context.Context, in domain.UpdateMapIn
 	row.Document = append([]byte(nil), in.Document...)
 	row.NodeCount = in.NodeCount
 	row.SizeBytes = in.SizeBytes
-	row.Version++
-	row.UpdatedAt = in.Now
+	if !in.ViewOnly {
+		row.Version++
+		row.UpdatedAt = in.Now
+	}
 	return r.clone(row), nil
 }
 
@@ -374,7 +376,7 @@ func TestSaveVersionConflictReportsCurrentVersion(t *testing.T) {
 
 	// 先正常保存一次，把服务端版本推到 2。
 	if _, err := svc.Save(context.Background(), created.UID, 1, SaveMapInput{
-		Version: created.Version, Title: "图", Document: validDoc(t, "图"),
+		Version: created.Version, Title: "图 v2", Document: validDoc(t, "图 v2"),
 	}); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
@@ -389,6 +391,31 @@ func TestSaveVersionConflictReportsCurrentVersion(t *testing.T) {
 	}
 	if got := appErr.Details["currentVersion"]; got != 2 {
 		t.Errorf("details.currentVersion = %v，期望 2", got)
+	}
+}
+
+func TestSaveViewPreservesContentTimestamp(t *testing.T) {
+	svc, _ := newMapService(t, nil)
+	ctx := t.Context()
+	document := validDoc(t, "图")
+	created, err := svc.Create(ctx, 1, CreateMapInput{Title: "图", Document: document})
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := created.UpdatedAt.Add(time.Hour)
+	svc.now = func() time.Time { return later }
+	saved, err := svc.Save(ctx, created.UID, 1, SaveMapInput{
+		Version: created.Version, Title: created.Title, ViewOnly: true,
+		Document: []byte(`{"viewState":{"activeSheetId":"sh-1"}}`),
+	})
+	if err != nil || saved.Version != created.Version || !saved.UpdatedAt.Equal(created.UpdatedAt) {
+		t.Fatalf("view changed content metadata: %+v, %v", saved, err)
+	}
+	edited, err := svc.Save(ctx, created.UID, 1, SaveMapInput{
+		Version: created.Version, Title: created.Title, Document: validDoc(t, "内容已修改"),
+	})
+	if err != nil || edited.Version != created.Version+1 || !edited.UpdatedAt.Equal(later) {
+		t.Fatalf("edit failed to advance content metadata: %+v, %v", edited, err)
 	}
 }
 

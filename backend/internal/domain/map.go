@@ -69,6 +69,7 @@ type UpdateMapInput struct {
 	NodeCount       int
 	SizeBytes       int64
 	ExpectedVersion int
+	ViewOnly        bool
 	Now             time.Time
 }
 

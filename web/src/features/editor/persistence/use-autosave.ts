@@ -90,13 +90,14 @@ export function useAutosave({ uid, store, enabled = true }: UseAutosaveOptions):
       save: (input) => mapApi.save(uid, input),
       onSaving: () => store.getState().setSave({ status: 'saving', error: null }),
       onSaved: (result, revisionAtStart) => {
+        const changedContent = store.getState().version !== result.version;
         store.getState().markSaved(result.version, revisionAtStart);
         // 已经落盘，草稿没用了。留着它只会在下次打开时弹出「发现本地修改」，
         // 而那份「本地修改」和服务端完全一样。
         clearDraft(uid);
         // 桌面端：把同步状态标成「有本地改动」，列表上的徽标才会立刻变。
         // 失败不影响保存——它只是状态提示，下一次全量同步会按内容摘要纠正。
-        if (isDesktop()) void touchMapSyncState(uid).catch(() => undefined);
+        if (changedContent && isDesktop()) void touchMapSyncState(uid).catch(() => undefined);
       },
       onConflict: (found) => {
         store.getState().markConflict(found.version, found.updatedAt);

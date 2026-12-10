@@ -91,6 +91,7 @@ export function RecentPage() {
     queryFn: fetchMapSources,
     enabled: desktop,
     staleTime: 5_000,
+    refetchInterval: 10_000,
   });
 
   useEffect(() => {

@@ -162,6 +162,45 @@ func TestMapUploadRejectsTrashedUID(t *testing.T) {
 	}
 }
 
+func TestMapViewSaveKeepsContentVersionAndTimestamp(t *testing.T) {
+	s := newAuthTestServer(t)
+	token := s.registerUser("syncview")
+	document := mapDoc("View", "branch")
+	status, created := s.do(http.MethodPost, "/api/v1/maps", token, map[string]any{
+		"title": "View", "document": document,
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("create = %d %#v", status, created)
+	}
+	path := "/api/v1/maps/" + created.Data["uid"].(string)
+	document["viewState"] = map[string]any{"activeSheetId": "sheet-1"}
+	status, saved := s.do(http.MethodPut, path, token, map[string]any{
+		"version": 1, "title": "View", "document": document,
+	})
+	if status != http.StatusOK || saved.Data["version"] != created.Data["version"] ||
+		saved.Data["updatedAt"] != created.Data["updatedAt"] || saved.Data["documentHash"] != created.Data["documentHash"] {
+		t.Fatalf("view save changed content metadata: %d %#v; before %#v", status, saved.Data, created.Data)
+	}
+	status, reloaded := s.do(http.MethodGet, path, token, nil)
+	if status != http.StatusOK || reloaded.Data["document"].(map[string]any)["viewState"] == nil {
+		t.Fatalf("view was not persisted: %d %#v", status, reloaded.Data)
+	}
+	status, edited := s.do(http.MethodPut, path, token, map[string]any{
+		"version": 1, "title": "View", "document": mapDoc("View", "changed"),
+	})
+	if status != http.StatusOK || edited.Data["version"] != float64(2) || edited.Data["documentHash"] == created.Data["documentHash"] {
+		t.Fatalf("content edit did not advance: %d %#v", status, edited)
+	}
+	status, staleView := s.do(http.MethodPut, path, token, map[string]any{
+		"version": 1, "title": "View", "document": document, "viewOnly": true,
+	})
+	if status != http.StatusOK || staleView.Data["version"] != float64(2) ||
+		staleView.Data["updatedAt"] != edited.Data["updatedAt"] ||
+		staleView.Data["documentHash"] != edited.Data["documentHash"] {
+		t.Fatalf("stale view changed newer content: %d %#v", status, staleView)
+	}
+}
+
 // TestMapSaveConflictCarriesDocumentHash 覆盖冲突时的内容指纹：
 // 客户端据此区分「真的冲突」与「只是版本号漂移」。
 func TestMapSaveConflictCarriesDocumentHash(t *testing.T) {

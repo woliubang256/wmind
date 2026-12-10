@@ -47,7 +47,7 @@ export interface AutosaveConflict {
 export interface AutosaveOptions {
   /** 取当前快照。每次保存前调用，永远拿到最新的文档。 */
   read: () => AutosaveSnapshot;
-  save: (input: { version: number; title: string; document: WmindDocument }) => Promise<SaveResult>;
+  save: (input: { version: number; title: string; document: WmindDocument; viewOnly?: boolean }) => Promise<SaveResult>;
   onSaving?: () => void;
   onSaved?: (result: SaveResult, revisionAtStart: number) => void;
   onConflict?: (conflict: AutosaveConflict) => void;
@@ -133,6 +133,11 @@ export function createAutosave(options: AutosaveOptions): AutosaveController {
 
     const snapshot = options.read();
     if (lastSavedDoc === snapshot.document) return 'skipped';
+    const previous = lastSavedDoc;
+    const viewOnly = previous !== null &&
+      Object.keys({ ...previous, ...snapshot.document }).every((key) =>
+        key === 'viewState' || previous[key as keyof WmindDocument] === snapshot.document[key as keyof WmindDocument],
+      );
 
     inFlight = true;
     options.onSaving?.();
@@ -142,6 +147,7 @@ export function createAutosave(options: AutosaveOptions): AutosaveController {
         version: snapshot.version,
         title: snapshot.title,
         document: snapshot.document,
+        ...(viewOnly ? { viewOnly: true } : {}),
       });
 
       attempt = 0;
@@ -151,7 +157,9 @@ export function createAutosave(options: AutosaveOptions): AutosaveController {
         clearTimeout(maxWaitTimer);
         maxWaitTimer = null;
       }
-      options.onSaved?.(result, snapshot.revision);
+      // A view-only write can apply to a newer server version. The editor still
+      // holds the old content and must use its original version for content edits.
+      options.onSaved?.(viewOnly ? { ...result, version: snapshot.version } : result, snapshot.revision);
 
       // 期间又改过：文档已经比刚存上去的那份新，立刻再存一次。
       // 不重新走防抖——那会让「连续打字」变成每 800ms 存一次，
@@ -165,7 +173,7 @@ export function createAutosave(options: AutosaveOptions): AutosaveController {
       inFlight = false;
 
       const conflict = conflictFrom(error);
-      if (conflict) {
+      if (conflict && !viewOnly) {
         // 暂停：继续重试只会拿到同一个 409。
         paused = true;
         pending = false;

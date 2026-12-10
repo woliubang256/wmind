@@ -63,8 +63,8 @@ LIMIT sqlc.arg(page_size) OFFSET sqlc.arg(row_offset);
 SELECT COUNT(*) FROM maps
 WHERE owner_id = sqlc.arg(owner_id) AND deleted_at IS NULL;
 
--- Optimistic-lock update: writes only when the version still matches, and
--- bumps the version in the same statement.
+-- Optimistic-lock update: writes only when the version still matches.
+-- Content saves advance the version and timestamp; view saves retain both.
 -- On mismatch the :one query returns sql.ErrNoRows; the repository layer
 -- then decides between "map not found" and "version conflict".
 --
@@ -74,12 +74,12 @@ WHERE owner_id = sqlc.arg(owner_id) AND deleted_at IS NULL;
 -- their own statement (UpdateMapThumbnail) and their own endpoint.
 -- name: UpdateMapWithVersion :one
 UPDATE maps
-SET title = sqlc.arg(title),
+SET title = CASE WHEN CAST(sqlc.arg(view_only) AS BOOLEAN) THEN title ELSE sqlc.arg(title) END,
     document = sqlc.arg(document),
     node_count = sqlc.arg(node_count),
     size_bytes = sqlc.arg(size_bytes),
-    version = version + 1,
-    updated_at = sqlc.arg(updated_at)
+    version = CASE WHEN CAST(sqlc.arg(view_only) AS BOOLEAN) THEN version ELSE version + 1 END,
+    updated_at = CASE WHEN CAST(sqlc.arg(view_only) AS BOOLEAN) THEN updated_at ELSE sqlc.arg(updated_at) END
 WHERE uid = sqlc.arg(uid)
   AND owner_id = sqlc.arg(owner_id)
   AND version = sqlc.arg(expected_version)

@@ -188,6 +188,7 @@ func (h *MapHandler) Get(c *gin.Context) {
 }
 
 type saveMapRequest struct {
+	ViewOnly bool            `json:"viewOnly"`
 	Version  int             `json:"version"`
 	Title    string          `json:"title"`
 	Document json.RawMessage `json:"document"`
@@ -214,6 +215,7 @@ func (h *MapHandler) Save(c *gin.Context) {
 		return
 	}
 	saved, err := h.maps.Save(c.Request.Context(), c.Param("uid"), owner, service.SaveMapInput{
+		ViewOnly: req.ViewOnly,
 		Version:  req.Version,
 		Title:    req.Title,
 		Document: req.Document,

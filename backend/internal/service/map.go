@@ -2,8 +2,6 @@ package service
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -117,6 +115,7 @@ type CreateMapInput struct {
 
 // SaveMapInput 是全量保存的入参。
 type SaveMapInput struct {
+	ViewOnly bool
 	Version  int
 	Title    string
 	Document []byte
@@ -342,11 +341,9 @@ func (s *MapService) ListChanged(ctx context.Context, ownerID int64, since time.
 // DocumentHash 返回文档内容的 SHA-256 十六进制摘要。
 //
 // 用途是判断「两端版本号不同但内容其实一样」：客户端上传前用它比对服务端
-// 的摘要，能避免一次毫无意义的冲突提示。哈希只对服务端返回的字节计算，
-// 客户端不自己重算——序列化差异会让两个哈希永远对不上。
+// 的摘要，能避免一次毫无意义的冲突提示。视角和 JSON 键顺序不影响摘要。
 func DocumentHash(document []byte) string {
-	sum := sha256.Sum256(document)
-	return hex.EncodeToString(sum[:])
+	return domain.MapContentHash(document)
 }
 
 // Get 读取完整导图。
@@ -369,13 +366,34 @@ func (s *MapService) Get(ctx context.Context, uid string, ownerID int64) (*domai
 // details，前端据此显示「你的版本 v12、服务器 v15」。不回读的话前端只知道
 // 「冲突了」，不知道差多少，也就无法判断该覆盖还是该另存。
 func (s *MapService) Save(ctx context.Context, uid string, ownerID int64, in SaveMapInput) (*domain.Map, error) {
-	if s.assets != nil {
-		if _, err := s.Get(ctx, uid, ownerID); err != nil {
-			return nil, err
-		}
-	}
 	if int64(len(in.Document)) > s.maxDocumentBytes {
 		return nil, apperr.New(apperr.CodeDocumentTooLarge, "").WithDetail("maxBytes", s.maxDocumentBytes)
+	}
+	current, err := s.Get(ctx, uid, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	if in.ViewOnly {
+		var source, target map[string]json.RawMessage
+		if json.Unmarshal(in.Document, &source) != nil || source == nil {
+			return nil, apperr.New(apperr.CodeBadRequest, "")
+		}
+		if err := json.Unmarshal(current.Document, &target); err != nil {
+			return nil, err
+		}
+		delete(target, "viewState")
+		if view, ok := source["viewState"]; ok {
+			target["viewState"] = view
+		}
+		in.Document, err = json.Marshal(target)
+		if err != nil {
+			return nil, err
+		}
+		in.Version = current.Version
+		in.Title = current.Title
+		if int64(len(in.Document)) > s.maxDocumentBytes {
+			return nil, apperr.New(apperr.CodeDocumentTooLarge, "").WithDetail("maxBytes", s.maxDocumentBytes)
+		}
 	}
 	nodeCount, err := validateDocument(in.Document)
 	if err != nil {
@@ -387,14 +405,17 @@ func (s *MapService) Save(ctx context.Context, uid string, ownerID int64, in Sav
 		}
 	}
 
+	title := normalizeTitle(in.Title)
+	viewOnly := in.ViewOnly || (current.Title == title && DocumentHash(current.Document) == DocumentHash(in.Document))
 	saved, err := s.maps.UpdateWithVersion(ctx, domain.UpdateMapInput{
 		UID:             uid,
 		OwnerID:         ownerID,
-		Title:           normalizeTitle(in.Title),
+		Title:           title,
 		Document:        in.Document,
 		NodeCount:       nodeCount,
 		SizeBytes:       int64(len(in.Document)),
 		ExpectedVersion: in.Version,
+		ViewOnly:        viewOnly,
 		Now:             s.now(),
 	})
 	if err == nil {

@@ -177,11 +177,12 @@ function RemoteEditor({ uid }: { uid: string }) {
     retry: false,
     // 编辑器里的文档是唯一权威，任何后台刷新都会把用户正在改的内容冲掉。
     staleTime: Infinity,
+    refetchOnMount: 'always',
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
 
-  if (query.isPending) {
+  if (query.isPending || query.isFetching) {
     return (
       <div className="h-[calc(100svh-9.5rem)] min-h-[420px] overflow-hidden rounded-2xl border border-border/70">
         <EditorSkeleton label={t('editor.loading')} />

@@ -72,7 +72,7 @@ export const mapApi = {
 
   get: (uid: string): Promise<MapDetail> => api.get<MapDetail>(`/maps/${encodeURIComponent(uid)}`),
 
-  save: (uid: string, input: { version: number; title: string; document: WmindDocument }): Promise<SaveResult> =>
+  save: (uid: string, input: { version: number; title: string; document: WmindDocument; viewOnly?: boolean }): Promise<SaveResult> =>
     api.put<SaveResult>(`/maps/${encodeURIComponent(uid)}`, input),
 
   rename: (uid: string, title: string): Promise<MapSummary> =>

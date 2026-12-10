@@ -20,8 +20,6 @@ package syncengine
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -178,7 +176,7 @@ func (e *Engine) pushPending(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return e.push(ctx, remote, serverURL, snapshot, &Result{})
+	return e.push(ctx, remote, serverURL, snapshot, &Result{}, false)
 }
 
 func (e *Engine) sync(ctx context.Context, remote Remote, serverURL string) (*Result, error) {
@@ -198,7 +196,7 @@ func (e *Engine) sync(ctx context.Context, remote Remote, serverURL string) (*Re
 	if err != nil {
 		return result, err
 	}
-	if err := e.push(ctx, remote, serverURL, snapshot, result); err != nil {
+	if err := e.push(ctx, remote, serverURL, snapshot, result, true); err != nil {
 		return result, err
 	}
 	return result, nil
@@ -383,10 +381,15 @@ func (e *Engine) applyRemoteChange(ctx context.Context, remote Remote, serverURL
 	if !remoteChanged {
 		return nil
 	}
-	localChanged := hashBytes(local.Document) != record.BaseLocalHash
+	localChanged := !matchesLocalBaseline(local.Document, record.BaseLocalHash)
 	detail, err := remote.GetMap(ctx, item.UID)
 	if err != nil {
 		return err
+	}
+	// A previously stored wire hash may be from before viewport-independent hashing.
+	if detail.Version == record.BaseVersion {
+		record.BaseHash = detail.DocumentHash
+		return e.store.Put(ctx, record)
 	}
 	if localChanged {
 		document, err := e.transferImages(ctx, remote, detail.Document, false)
@@ -503,7 +506,7 @@ func (e *Engine) savePulledMap(ctx context.Context, remote Remote, detail *cloud
 }
 
 // push 把本地变化推到云端。
-func (e *Engine) push(ctx context.Context, remote Remote, serverURL string, snapshot map[string]*domain.Map, result *Result) error {
+func (e *Engine) push(ctx context.Context, remote Remote, serverURL string, snapshot map[string]*domain.Map, result *Result, checkConflicts bool) error {
 	records, err := e.store.List(ctx)
 	if err != nil {
 		return err
@@ -513,6 +516,11 @@ func (e *Engine) push(ctx context.Context, remote Remote, serverURL string, snap
 			continue // 属于别的云端，不动
 		}
 		if record.State == syncstate.StateConflict {
+			if local := snapshot[record.MapUID]; checkConflicts && local != nil && !local.IsTrashed() && record.RemoteUID != "" {
+				if err := e.confirmMatchingConflict(ctx, remote, local, record); err != nil {
+					return err
+				}
+			}
 			continue // 等用户处理
 		}
 		if err := e.pushOne(ctx, remote, serverURL, snapshot, record, result); err != nil {
@@ -522,6 +530,24 @@ func (e *Engine) push(ctx context.Context, remote Remote, serverURL string, snap
 				return err // 连接层面的问题：后面不用再试了
 			}
 		}
+	}
+	return nil
+}
+
+func (e *Engine) confirmMatchingConflict(ctx context.Context, remote Remote, local *domain.Map, record *syncstate.Record) error {
+	current, err := remote.GetMap(ctx, record.RemoteUID)
+	if errors.Is(err, cloud.ErrMapNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	document, err := e.transferImages(ctx, remote, current.Document, false)
+	if err != nil {
+		return err
+	}
+	if current.Title == local.Title && hashBytes(document) == hashBytes(local.Document) {
+		return e.recordSynced(ctx, record, current, local.Document)
 	}
 	return nil
 }
@@ -547,7 +573,7 @@ func (e *Engine) pushOne(ctx context.Context, remote Remote, serverURL string, s
 		return e.store.Put(ctx, record)
 	}
 
-	if hashBytes(local.Document) == record.BaseLocalHash {
+	if matchesLocalBaseline(local.Document, record.BaseLocalHash) {
 		if record.State != syncstate.StateSynced {
 			record.State = syncstate.StateSynced
 			record.UpdatedAt = e.now()
@@ -601,6 +627,10 @@ func (e *Engine) pushOne(ctx context.Context, remote Remote, serverURL string, s
 		current, err := remote.GetMap(ctx, record.RemoteUID)
 		if err != nil {
 			return err
+		}
+		if domain.RawMapDocumentHash(current.Document) == record.BaseHash {
+			record.BaseVersion = current.Version
+			continue
 		}
 		if current.Title == local.Title && hashBytes(current.Document) == hashBytes(document) {
 			return e.recordSynced(ctx, record, current, local.Document)
@@ -702,6 +732,9 @@ func (e *Engine) pullCursor(ctx context.Context) (time.Time, error) {
 }
 
 func hashBytes(document []byte) string {
-	sum := sha256.Sum256(document)
-	return hex.EncodeToString(sum[:])
+	return domain.MapContentHash(document)
+}
+
+func matchesLocalBaseline(document []byte, baseline string) bool {
+	return hashBytes(document) == baseline || domain.RawMapDocumentHash(document) == baseline
 }

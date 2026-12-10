@@ -391,6 +391,7 @@ func (r *MapRepository) CountByTitle(ctx context.Context, ownerID int64, pattern
 
 func (r *MapRepository) UpdateWithVersion(ctx context.Context, in domain.UpdateMapInput) (*domain.Map, error) {
 	v, err := r.queries(ctx).UpdateMapWithVersion(ctx, pgdb.UpdateMapWithVersionParams{
+		ViewOnly: in.ViewOnly,
 		Title: in.Title, Document: in.Document,
 		NodeCount: int32(in.NodeCount), SizeBytes: in.SizeBytes, UpdatedAt: pgTime(in.Now),
 		Uid: in.UID, OwnerID: in.OwnerID, ExpectedVersion: int32(in.ExpectedVersion),

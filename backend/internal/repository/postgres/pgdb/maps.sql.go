@@ -849,20 +849,21 @@ func (q *Queries) UpdateMapThumbnail(ctx context.Context, arg UpdateMapThumbnail
 
 const updateMapWithVersion = `-- name: UpdateMapWithVersion :one
 UPDATE maps
-SET title = $1,
-    document = $2,
-    node_count = $3,
-    size_bytes = $4,
-    version = version + 1,
-    updated_at = $5
-WHERE uid = $6
-  AND owner_id = $7
-  AND version = $8
+SET title = CASE WHEN CAST($1 AS BOOLEAN) THEN title ELSE $2 END,
+    document = $3,
+    node_count = $4,
+    size_bytes = $5,
+    version = CASE WHEN CAST($1 AS BOOLEAN) THEN version ELSE version + 1 END,
+    updated_at = CASE WHEN CAST($1 AS BOOLEAN) THEN updated_at ELSE $6 END
+WHERE uid = $7
+  AND owner_id = $8
+  AND version = $9
   AND deleted_at IS NULL
 RETURNING id, uid, owner_id, title, document, version, thumbnail_url, node_count, size_bytes, deleted_at, created_at, updated_at
 `
 
 type UpdateMapWithVersionParams struct {
+	ViewOnly        bool
 	Title           string
 	Document        []byte
 	NodeCount       int32
@@ -873,8 +874,8 @@ type UpdateMapWithVersionParams struct {
 	ExpectedVersion int32
 }
 
-// Optimistic-lock update: writes only when the version still matches, and
-// bumps the version in the same statement.
+// Optimistic-lock update: writes only when the version still matches.
+// Content saves advance the version and timestamp; view saves retain both.
 // On mismatch the :one query returns sql.ErrNoRows; the repository layer
 // then decides between "map not found" and "version conflict".
 //
@@ -884,6 +885,7 @@ type UpdateMapWithVersionParams struct {
 // their own statement (UpdateMapThumbnail) and their own endpoint.
 func (q *Queries) UpdateMapWithVersion(ctx context.Context, arg UpdateMapWithVersionParams) (Map, error) {
 	row := q.db.QueryRow(ctx, updateMapWithVersion,
+		arg.ViewOnly,
 		arg.Title,
 		arg.Document,
 		arg.NodeCount,

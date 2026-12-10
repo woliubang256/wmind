@@ -455,6 +455,36 @@ func TestPendingPushRetriesAfterReconnect(t *testing.T) {
 	}
 }
 
+func TestPendingPushIgnoresCanvasView(t *testing.T) {
+	engine, local, remote, store := newEngine(t)
+	createLocal(t, local, "map-1", "first")
+	if _, err := engine.Upload(t.Context(), "map-1"); err != nil {
+		t.Fatal(err)
+	}
+	var document map[string]any
+	if err := json.Unmarshal(doc("first"), &document); err != nil {
+		t.Fatal(err)
+	}
+	document["viewState"] = map[string]any{"activeSheetId": "sheet"}
+	encoded, err := json.Marshal(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := local.UpdateWithVersion(t.Context(), domain.UpdateMapInput{
+		UID: "map-1", OwnerID: local.owner, Title: "first", Document: encoded,
+		ExpectedVersion: 1, NodeCount: 1, Now: local.tick(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.pushPending(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	record, err := store.Get(t.Context(), "map-1")
+	if err != nil || record.State != syncstate.StateSynced || remote.saves != 0 {
+		t.Fatalf("view should not push content: %+v, %v", record, err)
+	}
+}
+
 func TestBothChangedIsConflict(t *testing.T) {
 	engine, local, remote, store := newEngine(t)
 	createLocal(t, local, "map-1", "第一版")
